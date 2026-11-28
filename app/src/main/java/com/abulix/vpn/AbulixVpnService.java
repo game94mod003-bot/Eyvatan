@@ -16,30 +16,47 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public class AbulixVpnService extends VpnService {
     static volatile int state = 0;          // 0 خاموش، 1 در حال اتصال، 2 وصل، 3 خطا
     static volatile String err = "";
-    static volatile long upSp, dnSp, sUp, sDn;
+    static volatile long upSp, dnSp, sUp, sDn, since;
     static final float[] hUp = new float[60], hDn = new float[60];
     static final List<String> LOG = new ArrayList<>();
+    /** برنامه‌هایی که کاربر تا پایان همین اتصال از تونل بیرون انداخته */
+    static final Set<String> blocked = Collections.synchronizedSet(new LinkedHashSet<String>());
 
     private Process proc;
     private ParcelFileDescriptor tun;
     private volatile boolean hevOn, stopping;
     private final Object lock = new Object();
+    private String nodeLabel = "";
 
     static void log(String s) { synchronized (LOG) { LOG.add(s); while (LOG.size() > 300) LOG.remove(0); } }
 
+    static List<String> blockedList() { synchronized (blocked) { return new ArrayList<>(blocked); } }
+
     @Override public int onStartCommand(Intent i, int flags, int id) {
         Store.init(this);
-        if (i != null && "STOP".equals(i.getAction())) {
+        String a = i == null ? null : i.getAction();
+        if ("STOP".equals(a)) {
             stopAll(false);
             stopForeground(true);
             stopSelf();
+            return START_NOT_STICKY;
+        }
+        if ("BLOCK".equals(a) || "UNBLOCK".equals(a)) {
+            String pk = i.getStringExtra("pkg");
+            if (pk != null && state == 2) {
+                if ("BLOCK".equals(a)) blocked.add(pk); else blocked.remove(pk);
+                new Thread(this::rebuildTun, "abulix-rebuild").start();
+            }
             return START_NOT_STICKY;
         }
         if (state == 1 || state == 2) return START_NOT_STICKY;
@@ -82,15 +99,66 @@ public class AbulixVpnService extends VpnService {
         synchronized (LOG) { int n = LOG.size(); return n == 0 ? "" : LOG.get(n - 1); }
     }
 
+    /** ساخت رابط TUN با توجه به تنظیمات، برنامه‌های انتخابی و برنامه‌های بسته‌شده */
+    private ParcelFileDescriptor buildTun() throws Exception {
+        Builder bd = new Builder().setSession("Abulix").setMtu(1500).addAddress("26.26.26.1", 30).addRoute("0.0.0.0", 0)
+                .addDnsServer(Store.getS("dns", "1.1.1.1")).addDnsServer("8.8.8.8");
+        List<String> blk = blockedList();
+        boolean per = Store.getB("perApp", false), any = false;
+        if (per) {
+            for (String s : Store.getS("apps", "").split("\n")) {
+                if (s.isEmpty() || blk.contains(s)) continue;
+                try { bd.addAllowedApplication(s); any = true; } catch (Exception ignored) { }
+            }
+            if (!any && !Store.getS("apps", "").trim().isEmpty()) {
+                // همه‌ی برنامه‌های انتخابی بسته شده‌اند؛ فقط یک برنامه‌ی سیستمی بی‌خطر را تونل می‌کنیم
+                try { bd.addAllowedApplication("android"); any = true; } catch (Exception ignored) { }
+            }
+        }
+        if (!any) {
+            try { bd.addDisallowedApplication(getPackageName()); } catch (Exception ignored) { }
+            for (String s : blk) { try { bd.addDisallowedApplication(s); } catch (Exception ignored) { } }
+        }
+        return bd.establish();
+    }
+
+    private void startHev() throws Exception {
+        File yml = new File(getFilesDir(), "hev.yml");
+        String y = "tunnel:\n  mtu: 1500\n  ipv4: 26.26.26.1\nsocks5:\n  port: " + Cfg.SOCKS + "\n  address: 127.0.0.1\n  udp: 'udp'\n";
+        try (FileOutputStream o = new FileOutputStream(yml)) { o.write(y.getBytes("UTF-8")); }
+        TProxyService.TProxyStartService(yml.getPath(), tun.getFd());
+        hevOn = true;
+    }
+
+    /** وقتی برنامه‌ای بسته/آزاد می‌شود، TUN دوباره ساخته می‌شود (هسته دست‌نخورده می‌ماند) */
+    private void rebuildTun() {
+        synchronized (lock) {
+            if (state != 2 || stopping) return;
+            try {
+                if (hevOn) { TProxyService.TProxyStopService(); hevOn = false; }
+                ParcelFileDescriptor old = tun;
+                tun = buildTun();
+                if (old != null) { try { old.close(); } catch (Exception ignored) { } }
+                if (tun == null) throw new Exception("ساخت دوباره‌ی تونل ناموفق بود");
+                startHev();
+                log("tunnel rebuilt, blocked=" + blockedList());
+            } catch (Throwable e) {
+                log("rebuild failed: " + e);
+                err = "خطا در اعمال تغییر برنامه‌ها: " + e.getMessage();
+            }
+        }
+    }
+
     private void startAll() {
         try {
             stopping = false;
+            blocked.clear();
             Cfg.Node n = Cfg.parse(Store.getS("sel", ""));
             if (n == null) throw new Exception("کانفیگ معتبری انتخاب نشده");
             synchronized (LOG) { LOG.clear(); }
             n.addr = Net.resolve(n.host);
             Cfg.Built b = Cfg.build(getApplicationInfo().nativeLibraryDir, n);
-            log("core=" + b.core + " server=" + n.host + ":" + n.port + " proto=" + n.proto);
+            log("core=" + b.core + " server=" + n.host + " (" + n.addr + "):" + n.port + " proto=" + n.proto);
 
             File cfg = new File(getFilesDir(), "core.json");
             try (FileOutputStream o = new FileOutputStream(cfg)) { o.write(b.json.getBytes("UTF-8")); }
@@ -118,24 +186,14 @@ public class AbulixVpnService extends VpnService {
             if (!up) throw new Exception("هسته راه نیفتاد: " + lastLog());
             if (stopping) return;
 
-            Builder bd = new Builder().setSession("Abulix").setMtu(1500).addAddress("26.26.26.1", 30).addRoute("0.0.0.0", 0)
-                    .addDnsServer(Store.getS("dns", "1.1.1.1")).addDnsServer("8.8.8.8");
-            String[] pk = Store.getS("apps", "").split("\n");
-            boolean per = Store.getB("perApp", false), any = false;
-            if (per) for (String s : pk) if (!s.isEmpty()) {
-                try { bd.addAllowedApplication(s); any = true; } catch (Exception ignored) { }
+            synchronized (lock) {
+                tun = buildTun();
+                if (tun == null) throw new Exception("مجوز VPN داده نشد");
+                startHev();
             }
-            if (!any) { try { bd.addDisallowedApplication(getPackageName()); } catch (Exception ignored) { } }
-            tun = bd.establish();
-            if (tun == null) throw new Exception("مجوز VPN داده نشد");
 
-            File yml = new File(getFilesDir(), "hev.yml");
-            String y = "tunnel:\n  mtu: 1500\n  ipv4: 26.26.26.1\nsocks5:\n  port: " + Cfg.SOCKS + "\n  address: 127.0.0.1\n  udp: 'udp'\n";
-            try (FileOutputStream o = new FileOutputStream(yml)) { o.write(y.getBytes("UTF-8")); }
-            TProxyService.TProxyStartService(yml.getPath(), tun.getFd());
-            hevOn = true;
-
-            sUp = 0; sDn = 0; upSp = 0; dnSp = 0;
+            nodeLabel = n.name;
+            sUp = 0; sDn = 0; upSp = 0; dnSp = 0; since = System.currentTimeMillis();
             java.util.Arrays.fill(hUp, 0); java.util.Arrays.fill(hDn, 0);
             state = 2;
             foreground("متصل به " + n.name);
@@ -151,22 +209,29 @@ public class AbulixVpnService extends VpnService {
     }
 
     private void ticker() {
-        long lu = 0, ld = 0, since = 0;
+        long lu = 0, ld = 0, cumU = 0, cumD = 0, accU = 0, accD = 0;
+        int n = 0;
         String day = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
         if (!day.equals(Store.getS("day", ""))) { Store.putS("day", day); Store.putL("dayUp", 0); Store.putL("dayDn", 0); }
-        long accU = 0, accD = 0;
+        try { AppUsage.init(this); } catch (Throwable ignored) { }
         while (state == 2 && !stopping) {
             try { Thread.sleep(1000); } catch (InterruptedException e) { break; }
+            n++;
             long[] st;
             try { st = TProxyService.TProxyGetStats(); } catch (Throwable t) { continue; }
             if (st == null || st.length < 4) continue;
             long u = st[1], d = st[3];
-            long du = Math.max(0, u - lu), dd = Math.max(0, d - ld);
+            long du = u >= lu ? u - lu : u, dd = d >= ld ? d - ld : d;   // اگر hev دوباره راه افتاده شمارنده از صفر شروع می‌شود
             lu = u; ld = d;
-            upSp = du; dnSp = dd; sUp = u; sDn = d; accU += du; accD += dd;
+            cumU += du; cumD += dd; accU += du; accD += dd;
+            upSp = du; dnSp = dd; sUp = cumU; sDn = cumD;
             System.arraycopy(hUp, 1, hUp, 0, 59); System.arraycopy(hDn, 1, hDn, 0, 59);
             hUp[59] = du; hDn[59] = dd;
-            if (++since >= 5) { flushTotals(accU, accD); accU = 0; accD = 0; since = 0; }
+            if (n % 5 == 0) { flushTotals(accU, accD); accU = 0; accD = 0; }
+            if (n % 2 == 0) { try { AppUsage.sample(this, cumU + cumD); } catch (Throwable ignored) { } }
+            if (n % 4 == 0) {
+                try { foreground(nodeLabel + "   ↓ " + MainActivity.fmt(dnSp) + "/s  ↑ " + MainActivity.fmt(upSp) + "/s"); } catch (Throwable ignored) { }
+            }
         }
         flushTotals(accU, accD);
     }
@@ -184,6 +249,7 @@ public class AbulixVpnService extends VpnService {
             if (tun != null) { try { tun.close(); } catch (Exception ignored) { } tun = null; }
             if (proc != null) { proc.destroy(); proc = null; }
             upSp = 0; dnSp = 0;
+            blocked.clear();
             if (!fromError) state = 0;
         }
     }

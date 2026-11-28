@@ -60,8 +60,9 @@ final class Cfg {
         String t = n.g("type"); if (!t.isEmpty() && n.g("net").isEmpty()) n.q.put("net", t);
         if (n.g("net").isEmpty()) n.q.put("net", "tcp");
         String s = n.g("security"); if (!s.isEmpty()) n.q.put("sec", s);
-        if (n.g("sec").isEmpty()) n.q.put("sec", n.proto.equals("trojan") || n.proto.equals("hysteria2") ? "tls" : "none");
-        if (n.g("insecure").isEmpty()) n.q.put("insecure", n.g("allowInsecure"));
+        if (n.g("sec").isEmpty()) n.q.put("sec", n.proto.equals("trojan") || n.proto.equals("hysteria2") || n.proto.equals("hysteria") || n.proto.equals("tuic") ? "tls" : "none");
+        if (n.g("insecure").isEmpty()) n.q.put("insecure", !n.g("allowInsecure").isEmpty() ? n.g("allowInsecure") : n.g("allow_insecure"));
+        if (n.g("sni").isEmpty() && !n.g("peer").isEmpty()) n.q.put("sni", n.g("peer"));
         if (n.g("svc").isEmpty()) n.q.put("svc", n.g("serviceName"));
         if (n.g("hostH").isEmpty()) n.q.put("hostH", n.g("host"));
         if (n.name.isEmpty()) n.name = n.host + ":" + n.port;
@@ -129,6 +130,9 @@ final class Cfg {
                 case "vless": n.proto = "vless"; break;
                 case "trojan": n.proto = "trojan"; break;
                 case "hysteria2": case "hy2": n.proto = "hysteria2"; n.q.put("sec", "tls"); break;
+                case "hysteria": n.proto = "hysteria"; n.q.put("sec", "tls"); break;
+                case "tuic": n.proto = "tuic"; n.q.put("sec", "tls"); break;
+                case "socks": case "socks5": n.proto = "socks"; break;
                 default: return null;
             }
             norm(n);
@@ -141,7 +145,8 @@ final class Cfg {
     static boolean supported(String line) {
         String l = line.toLowerCase();
         return l.startsWith("vless://") || l.startsWith("vmess://") || l.startsWith("trojan://")
-                || l.startsWith("ss://") || l.startsWith("hysteria2://") || l.startsWith("hy2://");
+                || l.startsWith("ss://") || l.startsWith("hysteria2://") || l.startsWith("hy2://")
+                || l.startsWith("hysteria://") || l.startsWith("tuic://") || l.startsWith("socks://") || l.startsWith("socks5://");
     }
 
     // ---------- JSON utils ----------
@@ -173,13 +178,15 @@ final class Cfg {
         String pref = Store.getS("core", "auto");
         boolean sing;
         boolean xhttp = n.g("net").equals("xhttp") || n.g("net").equals("splithttp");
-        if (n.proto.equals("hysteria2")) sing = true;
+        boolean udpProto = n.proto.equals("hysteria2") || n.proto.equals("hysteria") || n.proto.equals("tuic");
+        if (n.g("net").equals("kcp")) xhttp = true;
+        if (udpProto) sing = true;
         else if (xhttp) sing = false;
         else sing = pref.equals("singbox");
         String have = java.util.Arrays.toString(new java.io.File(nativeDir).list());
         java.io.File sb = new java.io.File(nativeDir, "libsingbox.so");
         java.io.File xr = new java.io.File(nativeDir, "libxray.so");
-        if (sing && !sb.exists()) { if (n.proto.equals("hysteria2")) throw new Exception("هسته sing-box در این نسخه موجود نیست"); sing = false; }
+        if (sing && !sb.exists()) { if (udpProto) throw new Exception("هسته sing-box در این نسخه موجود نیست"); sing = false; }
         if (!sing && !xr.exists()) { if (sb.exists() && !xhttp) sing = true; else throw new Exception("هسته Xray در برنامه نیست. فایل‌های موجود: " + have); }
         Built b = new Built();
         b.core = sing ? "sing-box" : "xray";
@@ -197,6 +204,7 @@ final class Cfg {
             case "ws": case "grpc": case "httpupgrade": case "xhttp": xn = net; break;
             case "splithttp": xn = "xhttp"; break;
             case "h2": case "http": xn = "h2"; break;
+            case "kcp": xn = "kcp"; break;
             default: xn = "tcp";
         }
         s.put("network", xn);
@@ -215,6 +223,8 @@ final class Cfg {
                 if (!n.g("extra").isEmpty()) { try { x.put("extra", new JSONObject(n.g("extra"))); } catch (Exception ignored) { } }
                 s.put("xhttpSettings", x); break;
             }
+            case "kcp": s.put("kcpSettings", new JSONObject().put("header", new JSONObject().put("type", n.g("headerType").isEmpty() ? "none" : n.g("headerType")))
+                    .put("seed", n.g("seed"))); break;
             case "h2": s.put("httpSettings", new JSONObject().put("path", path.isEmpty() ? "/" : path).put("host", split(host))); break;
             default:
                 if (n.g("headerType").equals("http")) {
@@ -259,13 +269,28 @@ final class Cfg {
                 o.put("protocol", "trojan").put("settings", new JSONObject().put("servers", arr(new JSONObject()
                         .put("address", n.a()).put("port", n.port).put("password", n.id))));
                 break;
+            case "socks": {
+                JSONObject sv = new JSONObject().put("address", n.a()).put("port", n.port);
+                String ui = n.id;
+                if (!ui.isEmpty() && !ui.contains(":")) { try { ui = b64(ui); } catch (Exception ignored) { } }
+                int ci = ui.indexOf(':');
+                if (ci > 0) sv.put("users", arr(new JSONObject().put("user", ui.substring(0, ci)).put("pass", ui.substring(ci + 1))));
+                o.put("protocol", "socks").put("settings", new JSONObject().put("servers", arr(sv)));
+                break;
+            }
             case "ss":
                 o.put("protocol", "shadowsocks").put("settings", new JSONObject().put("servers", arr(new JSONObject()
                         .put("address", n.a()).put("port", n.port).put("method", n.method).put("password", n.id))));
                 break;
             default: throw new Exception("پروتکل " + n.proto + " با Xray پشتیبانی نمی‌شود");
         }
-        if (!n.proto.equals("ss")) o.put("streamSettings", xrayStream(n));
+        boolean frag = false;
+        if (!n.proto.equals("ss") && !n.proto.equals("socks")) {
+            JSONObject ss0 = xrayStream(n);
+            frag = Store.getB("fragment", false) && (n.g("sec").equals("tls") || n.g("sec").equals("reality"));
+            if (frag) ss0.put("sockopt", new JSONObject().put("dialerProxy", "frag"));
+            o.put("streamSettings", ss0);
+        }
         if (Store.getB("mux", false) && n.g("flow").isEmpty() && !n.g("net").equals("grpc"))
             o.put("mux", new JSONObject().put("enabled", true).put("concurrency", 8));
 
@@ -285,7 +310,10 @@ final class Cfg {
                         .put("protocol", "socks").put("settings", new JSONObject().put("udp", true).put("auth", "noauth"))
                         .put("sniffing", new JSONObject().put("enabled", true).put("routeOnly", true)
                                 .put("destOverride", arr("http", "tls")))))
-                .put("outbounds", arr(o,
+                .put("outbounds", arr(o, frag ? new JSONObject().put("tag", "frag").put("protocol", "freedom")
+                                .put("settings", new JSONObject().put("domainStrategy", "AsIs").put("fragment",
+                                        new JSONObject().put("packets", "tlshello").put("length", "100-200").put("interval", "10-20")))
+                                : new JSONObject().put("tag", "unused").put("protocol", "blackhole"),
                         new JSONObject().put("tag", "direct").put("protocol", "freedom").put("settings", new JSONObject().put("domainStrategy", "UseIPv4")),
                         new JSONObject().put("tag", "block").put("protocol", "blackhole")))
                 .put("routing", new JSONObject().put("domainStrategy", "AsIs").put("rules", rules));
@@ -298,7 +326,7 @@ final class Cfg {
     static JSONObject sbTls(Node n) throws Exception {
         JSONObject t = new JSONObject().put("enabled", true).put("server_name", sniOf(n)).put("insecure", truthy(n.g("insecure")));
         if (!n.g("alpn").isEmpty()) t.put("alpn", split(n.g("alpn")));
-        if (!n.proto.equals("hysteria2")) {
+        if (!n.proto.equals("hysteria2") && !n.proto.equals("hysteria") && !n.proto.equals("tuic")) {
             t.put("utls", new JSONObject().put("enabled", true).put("fingerprint", n.g("fp").isEmpty() ? "chrome" : n.g("fp")));
             if (n.g("sec").equals("reality"))
                 t.put("reality", new JSONObject().put("enabled", true).put("public_key", n.g("pbk")).put("short_id", n.g("sid")));
@@ -318,9 +346,22 @@ final class Cfg {
                 o.put("type", "hysteria2").put("password", n.id);
                 if (!n.g("obfs").isEmpty()) o.put("obfs", new JSONObject().put("type", n.g("obfs")).put("password", n.g("obfs-password")));
                 break;
+            case "hysteria":
+                o.put("type", "hysteria").put("auth_str", n.g("auth").isEmpty() ? n.id : n.g("auth"))
+                        .put("up_mbps", n.g("upmbps").isEmpty() ? 20 : Integer.parseInt(n.g("upmbps")))
+                        .put("down_mbps", n.g("downmbps").isEmpty() ? 100 : Integer.parseInt(n.g("downmbps")));
+                if (!n.g("obfsParam").isEmpty()) o.put("obfs", n.g("obfsParam"));
+                break;
+            case "tuic": {
+                String[] up = n.id.split(":", 2);
+                o.put("type", "tuic").put("uuid", up[0]).put("password", up.length > 1 ? up[1] : "")
+                        .put("congestion_control", n.g("congestion_control").isEmpty() ? "bbr" : n.g("congestion_control"))
+                        .put("udp_relay_mode", n.g("udp_relay_mode").isEmpty() ? "native" : n.g("udp_relay_mode"));
+                break;
+            }
             default: throw new Exception("پروتکل پشتیبانی نمی‌شود");
         }
-        if (!n.proto.equals("ss") && (n.g("sec").equals("tls") || n.g("sec").equals("reality") || n.proto.equals("hysteria2"))) o.put("tls", sbTls(n));
+        if (!n.proto.equals("ss") && (n.g("sec").equals("tls") || n.g("sec").equals("reality") || n.proto.equals("hysteria2") || n.proto.equals("hysteria") || n.proto.equals("tuic"))) o.put("tls", sbTls(n));
         if (n.proto.equals("vless") || n.proto.equals("vmess") || n.proto.equals("trojan")) {
             String net = n.g("net"), path = n.g("path").isEmpty() ? "/" : n.g("path"), host = n.hh();
             if (net.equals("ws")) {

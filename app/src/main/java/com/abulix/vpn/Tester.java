@@ -9,6 +9,8 @@ import java.net.Socket;
 
 /** Real Delay: برای هر کانفیگ یک هسته‌ی موقت بالا می‌آورد و از داخلش درخواست واقعی می‌زند (مثل v2rayN) */
 final class Tester {
+    static final java.util.Map<String, String> ERR = java.util.Collections.synchronizedMap(new java.util.HashMap<String, String>());
+
     static boolean portOpen(int port) {
         try (Socket s = new Socket()) { s.connect(new InetSocketAddress("127.0.0.1", port), 200); return true; }
         catch (Exception e) { return false; }
@@ -33,22 +35,31 @@ final class Tester {
             pb.redirectErrorStream(true);
             p = pb.start();
             final Process pp = p;
+            final StringBuilder out = new StringBuilder();
             new Thread(() -> {
-                try (InputStream in = pp.getInputStream()) { byte[] buf = new byte[1024]; while (in.read(buf) > 0) { } }
-                catch (Exception ignored) { }
+                try (InputStream in = pp.getInputStream()) {
+                    byte[] buf = new byte[1024]; int r;
+                    while ((r = in.read(buf)) > 0) { synchronized (out) { if (out.length() < 4000) out.append(new String(buf, 0, r, "UTF-8")); } }
+                } catch (Exception ignored) { }
             }).start();
+            ERR.remove(link);
             boolean up = false;
             for (int i = 0; i < 40; i++) {
                 Thread.sleep(100);
                 if (portOpen(port)) { up = true; break; }
                 try { p.exitValue(); return -1; } catch (IllegalThreadStateException ignored) { }
             }
-            if (!up) return -1;
+            if (!up) { synchronized (out) { ERR.put(link, "هسته بالا نیامد:\n" + out); } return -1; }
             long a = Net.delay(Net.TEST_URL, Net.socks(port), 7000);
-            if (a < 0) return -1;
+            if (a < 0) {
+                Thread.sleep(300);
+                synchronized (out) { ERR.put(link, "از این کانفیگ جوابی نیامد (timeout یا رد شد).\n" + out); }
+                return -1;
+            }
             long c = Net.delay(Net.TEST_URL, Net.socks(port), 7000);
             return c >= 0 ? Math.min(a, c) : a;
         } catch (Throwable t) {
+            ERR.put(link, "خطا: " + t.getMessage());
             return -1;
         } finally {
             if (p != null) p.destroy();
