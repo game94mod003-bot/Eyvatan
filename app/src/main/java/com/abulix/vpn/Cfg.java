@@ -15,7 +15,12 @@ final class Cfg {
         String link, proto, name = "", host = "", id = "", method = "";
         int port = 443, aid = 0;
         final Map<String, String> q = new HashMap<>();
+        String addr = "";
         String g(String k) { String v = q.get(k); return v == null ? "" : v; }
+        /** آدرس واقعی اتصال (IP حل‌شده)؛ نام اصلی سرور در SNI/Host می‌ماند */
+        String a() { return addr == null || addr.isEmpty() ? host : addr; }
+        /** Host برای ws/httpupgrade/xhttp */
+        String hh() { return g("hostH").isEmpty() ? host : g("hostH"); }
     }
 
     static final class Built { String json, lib, core; }
@@ -192,7 +197,7 @@ final class Cfg {
             default: xn = "tcp";
         }
         s.put("network", xn);
-        String path = n.g("path"), host = n.g("hostH");
+        String path = n.g("path"), host = n.hh();
         switch (xn) {
             case "ws": {
                 JSONObject w = new JSONObject().put("path", path.isEmpty() ? "/" : path);
@@ -231,21 +236,21 @@ final class Cfg {
                 JSONObject u = new JSONObject().put("id", n.id).put("encryption", n.g("encryption").isEmpty() ? "none" : n.g("encryption"));
                 if (!n.g("flow").isEmpty()) u.put("flow", n.g("flow"));
                 o.put("protocol", "vless").put("settings", new JSONObject().put("vnext", arr(new JSONObject()
-                        .put("address", n.host).put("port", n.port).put("users", arr(u)))));
+                        .put("address", n.a()).put("port", n.port).put("users", arr(u)))));
                 break;
             }
             case "vmess":
                 o.put("protocol", "vmess").put("settings", new JSONObject().put("vnext", arr(new JSONObject()
-                        .put("address", n.host).put("port", n.port).put("users", arr(new JSONObject()
+                        .put("address", n.a()).put("port", n.port).put("users", arr(new JSONObject()
                                 .put("id", n.id).put("alterId", n.aid).put("security", n.method.isEmpty() ? "auto" : n.method))))));
                 break;
             case "trojan":
                 o.put("protocol", "trojan").put("settings", new JSONObject().put("servers", arr(new JSONObject()
-                        .put("address", n.host).put("port", n.port).put("password", n.id))));
+                        .put("address", n.a()).put("port", n.port).put("password", n.id))));
                 break;
             case "ss":
                 o.put("protocol", "shadowsocks").put("settings", new JSONObject().put("servers", arr(new JSONObject()
-                        .put("address", n.host).put("port", n.port).put("method", n.method).put("password", n.id))));
+                        .put("address", n.a()).put("port", n.port).put("method", n.method).put("password", n.id))));
                 break;
             default: throw new Exception("پروتکل " + n.proto + " با Xray پشتیبانی نمی‌شود");
         }
@@ -262,6 +267,7 @@ final class Cfg {
 
         return new JSONObject()
                 .put("log", new JSONObject().put("loglevel", "warning"))
+                .put("dns", new JSONObject().put("servers", arr("1.1.1.1", "8.8.8.8")).put("queryStrategy", "UseIPv4"))
                 .put("policy", new JSONObject().put("levels", new JSONObject().put("0", new JSONObject()
                         .put("handshake", 4).put("connIdle", 90).put("uplinkOnly", 1).put("downlinkOnly", 1).put("bufferSize", 4))))
                 .put("inbounds", arr(new JSONObject().put("tag", "socks").put("listen", "127.0.0.1").put("port", SOCKS)
@@ -269,7 +275,7 @@ final class Cfg {
                         .put("sniffing", new JSONObject().put("enabled", true).put("routeOnly", true)
                                 .put("destOverride", arr("http", "tls")))))
                 .put("outbounds", arr(o,
-                        new JSONObject().put("tag", "direct").put("protocol", "freedom"),
+                        new JSONObject().put("tag", "direct").put("protocol", "freedom").put("settings", new JSONObject().put("domainStrategy", "UseIPv4")),
                         new JSONObject().put("tag", "block").put("protocol", "blackhole")))
                 .put("routing", new JSONObject().put("domainStrategy", "AsIs").put("rules", rules));
     }
@@ -290,7 +296,7 @@ final class Cfg {
     }
 
     static JSONObject singbox(Node n) throws Exception {
-        JSONObject o = new JSONObject().put("tag", "proxy").put("server", n.host).put("server_port", n.port);
+        JSONObject o = new JSONObject().put("tag", "proxy").put("server", n.a()).put("server_port", n.port);
         switch (n.proto) {
             case "vless": o.put("type", "vless").put("uuid", n.id).put("packet_encoding", "xudp");
                 if (!n.g("flow").isEmpty()) o.put("flow", n.g("flow")); break;
@@ -305,7 +311,7 @@ final class Cfg {
         }
         if (!n.proto.equals("ss") && (n.g("sec").equals("tls") || n.g("sec").equals("reality") || n.proto.equals("hysteria2"))) o.put("tls", sbTls(n));
         if (n.proto.equals("vless") || n.proto.equals("vmess") || n.proto.equals("trojan")) {
-            String net = n.g("net"), path = n.g("path").isEmpty() ? "/" : n.g("path"), host = n.g("hostH");
+            String net = n.g("net"), path = n.g("path").isEmpty() ? "/" : n.g("path"), host = n.hh();
             if (net.equals("ws")) {
                 JSONObject t = new JSONObject().put("type", "ws").put("path", path);
                 if (!host.isEmpty()) t.put("headers", new JSONObject().put("Host", host));

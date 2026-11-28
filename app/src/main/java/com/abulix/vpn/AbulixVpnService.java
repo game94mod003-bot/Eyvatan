@@ -70,6 +70,27 @@ public class AbulixVpnService extends VpnService {
         catch (Exception e) { return false; }
     }
 
+    /** حل کردن آدرس سرور با DNS گوشی (هسته‌ی Go روی اندروید DNS سیستم ندارد) و جایگزین DoH */
+    private String resolve(String host) throws Exception {
+        if (host.matches("^[0-9.]+$") || host.contains(":")) return host;
+        try {
+            java.net.InetAddress[] all = java.net.InetAddress.getAllByName(host);
+            for (java.net.InetAddress a : all) if (a instanceof java.net.Inet4Address) return a.getHostAddress();
+            if (all.length > 0) return all[0].getHostAddress();
+        } catch (Exception ignored) { }
+        List<String> l = Net.doh(host);
+        if (!l.isEmpty()) return l.get(0);
+        throw new Exception("آدرس سرور پیدا نشد: " + host);
+    }
+
+    static String tail(int n) {
+        synchronized (LOG) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = Math.max(0, LOG.size() - n); i < LOG.size(); i++) sb.append(LOG.get(i)).append('\n');
+            return sb.toString().trim();
+        }
+    }
+
     private String lastLog() {
         synchronized (LOG) { int n = LOG.size(); return n == 0 ? "" : LOG.get(n - 1); }
     }
@@ -80,6 +101,7 @@ public class AbulixVpnService extends VpnService {
             Cfg.Node n = Cfg.parse(Store.getS("sel", ""));
             if (n == null) throw new Exception("کانفیگ معتبری انتخاب نشده");
             synchronized (LOG) { LOG.clear(); }
+            n.addr = resolve(n.host);
             Cfg.Built b = Cfg.build(getApplicationInfo().nativeLibraryDir, n);
             log("core=" + b.core + " server=" + n.host + ":" + n.port + " proto=" + n.proto);
 

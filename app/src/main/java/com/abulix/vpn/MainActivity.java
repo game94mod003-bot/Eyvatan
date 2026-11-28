@@ -316,8 +316,10 @@ public class MainActivity extends Activity {
             String[] names = {"خاموش — برای اتصال لمس کن", "در حال اتصال…", "متصل ✓", "خطا در اتصال"};
             tStatus.setText(names[st]);
             tStatus.setTextColor(st == 2 ? Th.a1() : st == 3 ? 0xFFFF6B6B : TXT);
-            tNode.setText(st == 3 && !AbulixVpnService.err.isEmpty() ? AbulixVpnService.err : nodeName());
-            tNode.setTextColor(st == 3 ? 0xFFFF9B9B : MUTED);
+            boolean bad = st == 2 && !testing && pingMs == -1;
+            tNode.setText(st == 3 && !AbulixVpnService.err.isEmpty() ? AbulixVpnService.err
+                    : bad ? "اینترنت از این کانفیگ رد نمی‌شود؛ کانفیگ دیگری انتخاب کن.\n" + AbulixVpnService.tail(2) : nodeName());
+            tNode.setTextColor(st == 3 || bad ? 0xFFFF9B9B : MUTED);
             long p = pingMs;
             tPing.setText(st != 2 ? "—" : p == -3 ? "…" : p < 0 ? "ناموفق" : p + " ms");
             String[] ip = ipi;
