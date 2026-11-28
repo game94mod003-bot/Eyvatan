@@ -32,6 +32,13 @@ jobs:
       - name: Build tun2socks (hev-socks5-tunnel)
         run: bash tools/build_hev.sh
 
+      - name: Verify native libs before build
+        run: |
+          ls -la app/src/main/jniLibs/arm64-v8a
+          for f in libxray.so libhev-socks5-tunnel.so; do
+            test -f "app/src/main/jniLibs/arm64-v8a/$f" || { echo "::error::$f is missing"; exit 1; }
+          done
+
       - name: Build release APK
         id: rel
         continue-on-error: true
@@ -47,6 +54,8 @@ jobs:
           APK=$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -1 || true)
           if [ -z "$APK" ]; then APK=$(ls app/build/outputs/apk/debug/*.apk | head -1); fi
           cp "$APK" dist/Abulix.apk
+          unzip -l dist/Abulix.apk | grep "lib/arm64-v8a" || true
+          unzip -l dist/Abulix.apk | grep -q "lib/arm64-v8a/libxray.so" || { echo "::error::libxray.so is not inside the APK"; exit 1; }
           ls -la dist
 
       - name: Upload APK

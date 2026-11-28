@@ -168,10 +168,11 @@ final class Cfg {
         if (n.proto.equals("hysteria2")) sing = true;
         else if (xhttp) sing = false;
         else sing = pref.equals("singbox");
+        String have = java.util.Arrays.toString(new java.io.File(nativeDir).list());
         java.io.File sb = new java.io.File(nativeDir, "libsingbox.so");
         java.io.File xr = new java.io.File(nativeDir, "libxray.so");
         if (sing && !sb.exists()) { if (n.proto.equals("hysteria2")) throw new Exception("هسته sing-box در این نسخه موجود نیست"); sing = false; }
-        if (!sing && !xr.exists()) { if (sb.exists() && !xhttp) sing = true; else throw new Exception("هسته Xray در برنامه نیست"); }
+        if (!sing && !xr.exists()) { if (sb.exists() && !xhttp) sing = true; else throw new Exception("هسته Xray در برنامه نیست. فایل‌های موجود: " + have); }
         Built b = new Built();
         b.core = sing ? "sing-box" : "xray";
         b.lib = sing ? "libsingbox.so" : "libxray.so";

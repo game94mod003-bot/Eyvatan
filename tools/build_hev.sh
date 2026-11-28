@@ -28,10 +28,13 @@ APPMK=()
 if [ -f Application.mk ]; then APPMK=(NDK_APPLICATION_MK="$PWD/Application.mk"); fi
 "$NDK/ndk-build" NDK_PROJECT_PATH="$PWD" APP_BUILD_SCRIPT="$PWD/Android.mk" "${APPMK[@]}" \
   APP_ABI=arm64-v8a APP_PLATFORM=android-24 \
-  NDK_LIBS_OUT="$ROOT/app/src/main/jniLibs" NDK_OUT=/tmp/hev-obj -j"$(nproc)"
+  NDK_LIBS_OUT=/tmp/hev-libs NDK_OUT=/tmp/hev-obj -j"$(nproc)"
 
+BUILT="$(find /tmp/hev-libs -name libhev-socks5-tunnel.so | grep arm64-v8a | head -1)"
+if [ -z "$BUILT" ]; then echo "::error::libhev-socks5-tunnel.so was not built"; exit 1; fi
+mkdir -p "$ROOT/app/src/main/jniLibs/arm64-v8a"
+cp "$BUILT" "$ROOT/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so"
 LIB="$ROOT/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so"
-if [ ! -f "$LIB" ]; then echo "::error::libhev-socks5-tunnel.so was not built"; exit 1; fi
 if ! grep -aq "com/abulix/vpn/TProxyService" "$LIB"; then
   echo "::error::JNI class name patch failed. Paste the 'JNI source' lines above to the developer."
   exit 1
