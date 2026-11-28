@@ -1,0 +1,132 @@
+package com.abulix.vpn;
+
+import android.content.Context;
+import android.graphics.*;
+import android.view.View;
+
+final class Th {
+    static final String[] NAMES = {"نئون", "ارغوانی", "جنگل", "آتش", "طلایی", "رنگارنگ"};
+    static final int[][] C = { // bg1, bg2, accent1, accent2
+            {0xFF0B1020, 0xFF151B3A, 0xFF00E5FF, 0xFF7C4DFF},
+            {0xFF140A24, 0xFF2A0F3D, 0xFFFF4DFF, 0xFF7C4DFF},
+            {0xFF06140F, 0xFF0E2A1F, 0xFF00E676, 0xFF00B8D4},
+            {0xFF1A0A08, 0xFF33140D, 0xFFFF9100, 0xFFFF1744},
+            {0xFF121008, 0xFF2A2410, 0xFFFFD54F, 0xFFFF8F00},
+            {0xFF0C0C14, 0xFF1A1030, 0xFF00E5FF, 0xFFFF4DFF}};
+    static int id() { return Math.max(0, Math.min(5, Store.getI("theme", 0))); }
+    static int bg1() { return C[id()][0]; }
+    static int bg2() { return C[id()][1]; }
+    static int a1() { return id() == 5 ? hue(0) : C[id()][2]; }
+    static int a2() { return id() == 5 ? hue(120) : C[id()][3]; }
+    static int hue(int off) {
+        float h = ((System.currentTimeMillis() / 25) + off) % 360;
+        return Color.HSVToColor(new float[]{h, 0.7f, 1f});
+    }
+    static boolean anim() { return Store.getB("anim", true); }
+}
+
+/** پس‌زمینه‌ی گرادیانی با ذرات شناور */
+class FxView extends View {
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final float[] x = new float[22], y = new float[22], r = new float[22], s = new float[22];
+    private final java.util.Random rnd = new java.util.Random(7);
+    private Shader bg;
+
+    FxView(Context c) {
+        super(c);
+        for (int i = 0; i < x.length; i++) { x[i] = rnd.nextFloat(); y[i] = rnd.nextFloat(); r[i] = 2 + rnd.nextFloat() * 5; s[i] = 0.0006f + rnd.nextFloat() * 0.0014f; }
+    }
+    @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+        bg = new LinearGradient(0, 0, 0, h, Th.bg1(), Th.bg2(), Shader.TileMode.CLAMP);
+    }
+    @Override protected void onDraw(Canvas c) {
+        int w = getWidth(), h = getHeight();
+        if (bg == null) bg = new LinearGradient(0, 0, 0, h, Th.bg1(), Th.bg2(), Shader.TileMode.CLAMP);
+        p.setShader(bg); c.drawRect(0, 0, w, h, p); p.setShader(null);
+        int col = Th.a1();
+        for (int i = 0; i < x.length; i++) {
+            if (Th.anim()) { y[i] -= s[i]; if (y[i] < -0.02f) { y[i] = 1.02f; x[i] = rnd.nextFloat(); } }
+            p.setColor(col); p.setAlpha(i % 3 == 0 ? 70 : 38);
+            c.drawCircle(x[i] * w, y[i] * h, r[i] * 2.2f, p);
+        }
+        if (Th.anim() && isShown()) postInvalidateOnAnimation();
+    }
+}
+
+/** دکمه‌ی بزرگ اتصال با انیمیشن */
+class ConnectButton extends View {
+    int state = 0; // 0 off 1 connecting 2 on
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    ConnectButton(Context c) { super(c); }
+    @Override protected void onMeasure(int w, int h) {
+        int s = (int) (getResources().getDisplayMetrics().density * 210);
+        setMeasuredDimension(s, s);
+    }
+    @Override protected void onDraw(Canvas c) {
+        float cx = getWidth() / 2f, cy = getHeight() / 2f, R = getWidth() * 0.30f;
+        long t = System.currentTimeMillis();
+        int a1 = Th.a1(), a2 = Th.a2();
+        float ph = (t % 2400) / 2400f;
+        float st = getResources().getDisplayMetrics().density;
+        // حلقه‌های پالس
+        if (state == 2 || (state == 0 && Th.anim())) {
+            for (int k = 0; k < 2; k++) {
+                float q = (ph + k * 0.5f) % 1f;
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * st);
+                p.setColor(state == 2 ? a1 : 0xFFFFFFFF);
+                p.setAlpha((int) ((state == 2 ? 120 : 28) * (1 - q)));
+                c.drawCircle(cx, cy, R * (1.05f + q * 0.55f), p);
+            }
+        }
+        // حلقه‌ی اصلی
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6 * st); p.setAlpha(255);
+        RectF rf = new RectF(cx - R * 1.12f, cy - R * 1.12f, cx + R * 1.12f, cy + R * 1.12f);
+        if (state == 1) {
+            p.setShader(new SweepGradient(cx, cy, new int[]{0x00000000, a1, a2, 0x00000000}, null));
+            c.save(); c.rotate((t % 1000) / 1000f * 360f, cx, cy);
+            p.setStrokeCap(Paint.Cap.ROUND); c.drawArc(rf, 0, 300, false, p); c.restore();
+            p.setShader(null);
+        } else {
+            p.setColor(state == 2 ? a1 : 0x44FFFFFF); c.drawOval(rf, p);
+        }
+        // دایره‌ی مرکزی
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(cx, cy - R, cx, cy + R, state == 2 ? a1 : 0xFF2A3350, state == 2 ? a2 : 0xFF1A2038, Shader.TileMode.CLAMP));
+        c.drawCircle(cx, cy, R, p); p.setShader(null);
+        // آیکون پاور
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(5 * st); p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(state == 2 ? 0xFF001018 : 0xFFE8ECFF);
+        RectF ic = new RectF(cx - R * 0.42f, cy - R * 0.38f, cx + R * 0.42f, cy + R * 0.46f);
+        c.drawArc(ic, -50, 280, false, p);
+        c.drawLine(cx, cy - R * 0.55f, cx, cy - R * 0.05f, p);
+        if (isShown() && (Th.anim() || state == 1)) postInvalidateOnAnimation();
+    }
+}
+
+/** نمودار زنده‌ی سرعت دانلود و آپلود */
+class GraphView extends View {
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    GraphView(Context c) { super(c); }
+    @Override protected void onDraw(Canvas c) {
+        int w = getWidth(), h = getHeight();
+        float max = 1024;
+        for (int i = 0; i < 60; i++) max = Math.max(max, Math.max(AbulixVpnService.hDn[i], AbulixVpnService.hUp[i]));
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1); p.setColor(0x22FFFFFF);
+        for (int i = 1; i < 4; i++) c.drawLine(0, h * i / 4f, w, h * i / 4f, p);
+        draw(c, AbulixVpnService.hDn, max, Th.a1(), w, h);
+        draw(c, AbulixVpnService.hUp, max, Th.a2(), w, h);
+    }
+    private void draw(Canvas c, float[] d, float max, int col, int w, int h) {
+        Path line = new Path(), fill = new Path();
+        float pad = 6;
+        for (int i = 0; i < 60; i++) {
+            float x = i * (w / 59f), y = h - pad - (d[i] / max) * (h - 2 * pad);
+            if (i == 0) { line.moveTo(x, y); fill.moveTo(x, h); fill.lineTo(x, y); } else { line.lineTo(x, y); fill.lineTo(x, y); }
+        }
+        fill.lineTo(w, h); fill.close();
+        p.setStyle(Paint.Style.FILL); p.setShader(new LinearGradient(0, 0, 0, h, (col & 0x00FFFFFF) | 0x66000000, 0x00000000, Shader.TileMode.CLAMP));
+        c.drawPath(fill, p); p.setShader(null);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3); p.setColor(col); p.setStrokeJoin(Paint.Join.ROUND);
+        c.drawPath(line, p);
+    }
+}

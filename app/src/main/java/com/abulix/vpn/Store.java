@@ -1,0 +1,25 @@
+package com.abulix.vpn;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import org.json.JSONArray;
+
+final class Store {
+    private static SharedPreferences p;
+
+    static synchronized void init(Context c) {
+        if (p == null) p = c.getApplicationContext().getSharedPreferences("abulix", 0);
+    }
+    static boolean getB(String k, boolean d) { return p.getBoolean(k, d); }
+    static void putB(String k, boolean v) { p.edit().putBoolean(k, v).apply(); }
+    static String getS(String k, String d) { return p.getString(k, d); }
+    static void putS(String k, String v) { p.edit().putString(k, v).apply(); }
+    static int getI(String k, int d) { return p.getInt(k, d); }
+    static void putI(String k, int v) { p.edit().putInt(k, v).apply(); }
+    static long getL(String k, long d) { return p.getLong(k, d); }
+    static void putL(String k, long v) { p.edit().putLong(k, v).apply(); }
+    static JSONArray getA(String k) {
+        try { return new JSONArray(p.getString(k, "[]")); } catch (Exception e) { return new JSONArray(); }
+    }
+    static void putA(String k, JSONArray a) { p.edit().putString(k, a.toString()).apply(); }
+}
