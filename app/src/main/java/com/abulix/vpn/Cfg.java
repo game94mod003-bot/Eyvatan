@@ -20,7 +20,7 @@ final class Cfg {
         /** آدرس واقعی اتصال (IP حل‌شده)؛ نام اصلی سرور در SNI/Host می‌ماند */
         String a() { return addr == null || addr.isEmpty() ? host : addr; }
         /** Host برای ws/httpupgrade/xhttp */
-        String hh() { return g("hostH").isEmpty() ? host : g("hostH"); }
+        String hh() { return !g("hostH").isEmpty() ? g("hostH") : !g("sni").isEmpty() ? g("sni") : host; }
     }
 
     static final class Built { String json, lib, core; }
@@ -91,6 +91,7 @@ final class Cfg {
                 n.q.put("path", j.optString("path"));
                 n.q.put("alpn", j.optString("alpn"));
                 n.q.put("fp", j.optString("fp"));
+                n.q.put("headerType", j.optString("type"));
                 norm(n);
                 return n.host.isEmpty() ? null : n;
             }
@@ -166,7 +167,9 @@ final class Cfg {
     static final String[] PRIVATE = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10", "fc00::/7"};
 
     // ---------- core selection & build ----------
-    static Built build(String nativeDir, Node n) throws Exception {
+    static Built build(String nativeDir, Node n) throws Exception { return build(nativeDir, n, SOCKS); }
+
+    static Built build(String nativeDir, Node n, int port) throws Exception {
         String pref = Store.getS("core", "auto");
         boolean sing;
         boolean xhttp = n.g("net").equals("xhttp") || n.g("net").equals("splithttp");
@@ -181,7 +184,7 @@ final class Cfg {
         Built b = new Built();
         b.core = sing ? "sing-box" : "xray";
         b.lib = sing ? "libsingbox.so" : "libxray.so";
-        b.json = (sing ? singbox(n) : xray(n)).toString();
+        b.json = (sing ? singbox(n, port) : xray(n, port)).toString();
         return b;
     }
 
@@ -209,10 +212,18 @@ final class Cfg {
             case "xhttp": {
                 JSONObject x = new JSONObject().put("path", path.isEmpty() ? "/" : path).put("host", host);
                 if (!n.g("mode").isEmpty()) x.put("mode", n.g("mode"));
+                if (!n.g("extra").isEmpty()) { try { x.put("extra", new JSONObject(n.g("extra"))); } catch (Exception ignored) { } }
                 s.put("xhttpSettings", x); break;
             }
             case "h2": s.put("httpSettings", new JSONObject().put("path", path.isEmpty() ? "/" : path).put("host", split(host))); break;
-            default: break;
+            default:
+                if (n.g("headerType").equals("http")) {
+                    JSONObject req = new JSONObject().put("version", "1.1").put("method", "GET")
+                            .put("path", split(path.isEmpty() ? "/" : path))
+                            .put("headers", new JSONObject().put("Host", split(host)).put("User-Agent", arr("Mozilla/5.0 (Linux; Android 13)")).put("Connection", arr("keep-alive")));
+                    s.put("tcpSettings", new JSONObject().put("header", new JSONObject().put("type", "http").put("request", req)));
+                }
+                break;
         }
         String sec = n.g("sec");
         String fp = n.g("fp").isEmpty() ? "chrome" : n.g("fp");
@@ -229,7 +240,7 @@ final class Cfg {
         return s;
     }
 
-    static JSONObject xray(Node n) throws Exception {
+    static JSONObject xray(Node n, int port) throws Exception {
         JSONObject o = new JSONObject().put("tag", "proxy");
         switch (n.proto) {
             case "vless": {
@@ -270,7 +281,7 @@ final class Cfg {
                 .put("dns", new JSONObject().put("servers", arr("1.1.1.1", "8.8.8.8")).put("queryStrategy", "UseIPv4"))
                 .put("policy", new JSONObject().put("levels", new JSONObject().put("0", new JSONObject()
                         .put("handshake", 4).put("connIdle", 90).put("uplinkOnly", 1).put("downlinkOnly", 1).put("bufferSize", 4))))
-                .put("inbounds", arr(new JSONObject().put("tag", "socks").put("listen", "127.0.0.1").put("port", SOCKS)
+                .put("inbounds", arr(new JSONObject().put("tag", "socks").put("listen", "127.0.0.1").put("port", port)
                         .put("protocol", "socks").put("settings", new JSONObject().put("udp", true).put("auth", "noauth"))
                         .put("sniffing", new JSONObject().put("enabled", true).put("routeOnly", true)
                                 .put("destOverride", arr("http", "tls")))))
@@ -295,7 +306,7 @@ final class Cfg {
         return t;
     }
 
-    static JSONObject singbox(Node n) throws Exception {
+    static JSONObject singbox(Node n, int port) throws Exception {
         JSONObject o = new JSONObject().put("tag", "proxy").put("server", n.a()).put("server_port", n.port);
         switch (n.proto) {
             case "vless": o.put("type", "vless").put("uuid", n.id).put("packet_encoding", "xudp");
@@ -333,7 +344,7 @@ final class Cfg {
 
         return new JSONObject()
                 .put("log", new JSONObject().put("level", "warn"))
-                .put("inbounds", arr(new JSONObject().put("type", "socks").put("tag", "in").put("listen", "127.0.0.1").put("listen_port", SOCKS)))
+                .put("inbounds", arr(new JSONObject().put("type", "socks").put("tag", "in").put("listen", "127.0.0.1").put("listen_port", port)))
                 .put("outbounds", arr(o, new JSONObject().put("type", "direct").put("tag", "direct")))
                 .put("route", new JSONObject().put("rules", rules).put("final", "proxy"));
     }
