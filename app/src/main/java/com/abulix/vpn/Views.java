@@ -23,6 +23,8 @@ final class Th {
         return Color.HSVToColor(new float[]{h, 0.7f, 1f});
     }
     static boolean anim() { return Store.getB("anim", true); }
+    /** حالت کم‌مصرف باتری: انیمیشن‌های دائمی (ذرات، پالس، عقربه) خاموش می‌شوند؛ فقط چرخش «در حال اتصال» می‌ماند */
+    static boolean eco() { return Store.getB("eco", true); }
 }
 
 /** پس‌زمینه‌ی گرادیانی با ذرات شناور */
@@ -45,11 +47,11 @@ class FxView extends View {
         p.setShader(bg); c.drawRect(0, 0, w, h, p); p.setShader(null);
         int col = Th.a1();
         for (int i = 0; i < x.length; i++) {
-            if (Th.anim()) { y[i] -= s[i]; if (y[i] < -0.02f) { y[i] = 1.02f; x[i] = rnd.nextFloat(); } }
+            if (Th.anim() && !Th.eco()) { y[i] -= s[i]; if (y[i] < -0.02f) { y[i] = 1.02f; x[i] = rnd.nextFloat(); } }
             p.setColor(col); p.setAlpha(i % 3 == 0 ? 70 : 38);
             c.drawCircle(x[i] * w, y[i] * h, r[i] * 2.2f, p);
         }
-        if (Th.anim() && isShown()) postInvalidateOnAnimation();
+        if (Th.anim() && !Th.eco() && isShown()) postInvalidateDelayed(42);   // حدود ۲۴ فریم؛ نه ۶۰
     }
 }
 
@@ -99,7 +101,10 @@ class ConnectButton extends View {
         RectF ic = new RectF(cx - R * 0.42f, cy - R * 0.38f, cx + R * 0.42f, cy + R * 0.46f);
         c.drawArc(ic, -50, 280, false, p);
         c.drawLine(cx, cy - R * 0.55f, cx, cy - R * 0.05f, p);
-        if (isShown() && (Th.anim() || state == 1)) postInvalidateOnAnimation();
+        if (isShown()) {
+            if (state == 1) postInvalidateDelayed(33);
+            else if (Th.anim() && !Th.eco()) postInvalidateDelayed(42);
+        }
     }
 }
 
@@ -257,11 +262,11 @@ class SpeedIcon extends View {
                     (float) (cx + Math.cos(a) * (R - 2 * d)), (float) (cy + Math.sin(a) * (R - 2 * d)), p);
         }
         long t = System.currentTimeMillis();
-        double sw = Th.anim() ? Math.sin(t / 700.0) * 0.5 + 0.5 : 0.7;
+        double sw = Th.anim() && !Th.eco() ? Math.sin(t / 700.0) * 0.5 + 0.5 : 0.7;
         double a = Math.toRadians(165 + 210 * (0.25 + 0.6 * sw));
         p.setColor(Th.a1()); p.setStrokeWidth(2.6f * d);
         c.drawLine(cx, cy, (float) (cx + Math.cos(a) * (R - 6 * d)), (float) (cy + Math.sin(a) * (R - 6 * d)), p);
         p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy, 3 * d, p);
-        if (Th.anim() && isShown()) postInvalidateDelayed(40);
+        if (Th.anim() && !Th.eco() && isShown()) postInvalidateDelayed(66);
     }
 }

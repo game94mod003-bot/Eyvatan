@@ -403,7 +403,7 @@ public class MainActivity extends Activity {
         }
         if (usageBox != null) {
             try {
-                if (st == 2 && AppStats.granted(this) && System.currentTimeMillis() - AppStats.lastRefresh > 5000) {
+                if (st == 2 && AppStats.granted(this) && System.currentTimeMillis() - AppStats.lastRefresh > 10000) {
                     final android.content.Context ac = getApplicationContext();
                     new Thread(() -> AppStats.refresh(ac), "abulix-appstats").start();
                 }
@@ -665,7 +665,10 @@ public class MainActivity extends Activity {
         for (int i = 0; i < subs.length(); i++) {
             final JSONObject s = subs.optJSONObject(i);
             LinearLayout c = card();
-            c.addView(tv(s.optString("name"), 15, TXT, true));
+            LinearLayout sh = new LinearLayout(this); sh.setGravity(Gravity.CENTER_VERTICAL);
+            sh.addView(tv(s.optString("name"), 15, TXT, true), lp(0, -2, 1, 0, 0, 6, 0));
+            sh.addView(ghost("⚡ تست سرعت", v -> SpeedUi.show(this, true)));
+            c.addView(sh);
             long tm = s.optLong("time");
             if (!s.optString("e").isEmpty()) c.addView(tv("⚠ " + s.optString("e"), 11, 0xFFFF9B9B, false));
             View qv = quotaView(s);
@@ -777,7 +780,10 @@ public class MainActivity extends Activity {
 
     private View quotaCard() {
         LinearLayout c = card();
-        c.addView(tv("حجم اشتراک", 14, MUTED, false));
+        LinearLayout qh = new LinearLayout(this); qh.setGravity(Gravity.CENTER_VERTICAL);
+        qh.addView(tv("حجم اشتراک", 14, MUTED, false), lp(0, -2, 1, 0, 0, 0, 0));
+        qh.addView(ghost("⚡ تست سرعت", v -> SpeedUi.show(this, true)));
+        c.addView(qh);
         JSONObject sub = subOfSelected();
         View q = quotaView(sub);
         if (q != null) c.addView(q, lp(-1, -2, 0, 0, 6, 0, 0));
@@ -923,6 +929,7 @@ public class MainActivity extends Activity {
         c.addView(tv("عمومی", 15, Th.a1(), true));
         c.addView(sw("بروزرسانی خودکار اشتراک هنگام باز کردن برنامه", "", "autoUpd", true, null));
         c.addView(sw("انیمیشن‌ها", "", "anim", true, () -> { fx.invalidate(); }));
+        c.addView(sw("حالت کم‌مصرف باتری (انیمیشن‌های دائمی خاموش)", "", "eco", true, () -> { fx.invalidate(); }));
         in.addView(c);
 
         LinearLayout d = card();

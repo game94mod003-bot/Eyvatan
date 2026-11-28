@@ -24,6 +24,12 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Use private signing key (optional, recommended)
+        env:
+          KS_BASE64: ${{ secrets.KS_BASE64 }}
+        run: |
+          if [ -n "$KS_BASE64" ]; then echo "$KS_BASE64" | base64 -d > app/abulix.jks && echo "private signing key in use"; else echo "no private key secret; using the key in the repo"; fi
+
       - name: Fetch cores (Xray + sing-box)
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -42,10 +48,14 @@ jobs:
       - name: Build release APK
         id: rel
         continue-on-error: true
+        env:
+          KS_PASS: ${{ secrets.KS_PASS }}
         run: gradle assembleRelease --no-daemon
 
       - name: Build debug APK (fallback if release failed)
         if: steps.rel.outcome != 'success'
+        env:
+          KS_PASS: ${{ secrets.KS_PASS }}
         run: gradle assembleDebug --no-daemon
 
       - name: Collect APK

@@ -292,8 +292,12 @@ final class Net {
         String ok = null; long a = -1;
         for (String u : TEST_URLS) { a = delay(u, px, to); if (a >= 0) { ok = u; break; } }
         if (ok == null) return -1;
-        long b = delay(ok, px, to);
-        return b >= 0 ? Math.min(a, b) : a;
+        // هر درخواست یک اتصال تازه است (TCP + TLS + رفت‌وبرگشت تا سرور)؛ میانه‌ی ۳ نمونه، بدون «بهترین‌گزینی»
+        List<Long> v = new ArrayList<>();
+        v.add(a);
+        for (int i = 0; i < 2; i++) { long x = delay(ok, px, to); if (x >= 0) v.add(x); }
+        java.util.Collections.sort(v);
+        return v.get(v.size() / 2);
     }
 
     static long ping() { return best(socks(), 6000); }
@@ -304,7 +308,8 @@ final class Net {
     static long tcpPing(String host, int port) {
         try {
             String ip = DNS_CACHE.get(host);
-            if (ip == null) { ip = resolve(host); DNS_CACHE.put(host, ip); }
+            if (ip == null) { ip = resolve(host); if (!bogus(ip)) DNS_CACHE.put(host, ip); }
+            if (bogus(ip)) return -1;   // DNS جعلی (مثلاً 10.10.34.x) پینگ الکی و خیلی کم نشان می‌داد
             long best = -1;
             for (int i = 0; i < 2; i++) {
                 Socket s = new Socket();

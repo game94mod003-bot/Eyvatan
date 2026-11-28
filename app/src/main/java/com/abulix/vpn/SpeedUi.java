@@ -43,7 +43,7 @@ final class SpeedUi {
         box.setBackground(bg);
 
         box.addView(a.tv("⚡ تست سرعت", 19, Th.a1(), true));
-        box.addView(a.tv("پینگ = زمان رسیدن به سرور  •  ریل دیلی = زمان یک درخواست واقعی از داخل کانفیگ", 11, MainActivity.MUTED, false), a.lp(-1, -2, 0, 0, 4, 0, 8));
+        box.addView(a.tv("ریل دیلی = زمان واقعی یک درخواست از داخل کانفیگ (عدد اصلی، معمولاً ۲۰۰ تا ۸۰۰ در ایران)  •  پینگ = فقط تا اولین نقطه‌ی مسیر (مثلاً سرور کلودفلر) و همیشه کمتر است", 11, MainActivity.MUTED, false), a.lp(-1, -2, 0, 0, 4, 0, 8));
 
         final TextView cur = a.tv("", 13, MainActivity.TXT, false);
         cur.setLineSpacing(a.dp(2), 1f);

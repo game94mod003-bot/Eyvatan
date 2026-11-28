@@ -17,10 +17,10 @@ import android.widget.TextView;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** تبلیغ ۵ ثانیه‌ای هنگام قطع اتصال؛ دکمه‌ی «رد کردن» بعد از ۳ ثانیه فعال می‌شود */
+/** تبلیغ هنگام قطع اتصال؛ دکمه‌ی «رد کردن» بعد از ۳ ثانیه فعال می‌شود و تبلیغ فقط با زدن همین دکمه بسته می‌شود */
 final class AdUi {
     static final String CHANNEL = "Abulixpanel";
-    static final int TOTAL_MS = 5000, SKIP_MS = 3000;
+    static final int SKIP_MS = 3000;
 
     /** {عنوان، متن، هشدار} — برای اضافه کردن تبلیغ جدید فقط یک ردیف اینجا اضافه کن */
     static final String[][] ADS = {
@@ -98,17 +98,15 @@ final class AdUi {
         };
         skip.setOnClickListener(v -> { if (System.currentTimeMillis() - t0 >= SKIP_MS) finish.run(); });
         d.setOnKeyListener((dd, key, ev) -> {
-            if (key == KeyEvent.KEYCODE_BACK && ev.getAction() == KeyEvent.ACTION_UP && System.currentTimeMillis() - t0 >= SKIP_MS) finish.run();
-            return key == KeyEvent.KEYCODE_BACK;
+            return key == KeyEvent.KEYCODE_BACK;   // دکمه‌ی برگشت کاری نمی‌کند؛ کاربر باید خودش «رد کردن» را بزند
         });
         h.post(new Runnable() {
             @Override public void run() {
                 if (done.get()) return;
                 long e = System.currentTimeMillis() - t0;
-                bar.set(Math.min(1f, e / (float) TOTAL_MS));
-                if (e >= TOTAL_MS) { finish.run(); return; }
-                if (e >= SKIP_MS) { skip.setText("رد کردن ⏭"); skip.setAlpha(1f); }
-                else skip.setText("رد کردن (" + (int) Math.ceil((SKIP_MS - e) / 1000.0) + ")");
+                bar.set(Math.min(1f, e / (float) SKIP_MS));
+                if (e >= SKIP_MS) { skip.setText("رد کردن ⏭"); skip.setAlpha(1f); return; }   // از اینجا به بعد منتظر دکمه می‌مانیم
+                skip.setText("رد کردن (" + (int) Math.ceil((SKIP_MS - e) / 1000.0) + ")");
                 h.postDelayed(this, 100);
             }
         });

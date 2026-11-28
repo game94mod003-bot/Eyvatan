@@ -9,6 +9,8 @@ import android.content.Intent;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -34,6 +36,7 @@ public class AbulixVpnService extends VpnService {
     private ParcelFileDescriptor tun;
     private volatile boolean hevOn, stopping;
     private final Object lock = new Object();
+    private volatile int gen = 0;
 
     static void log(String s) { synchronized (LOG) { LOG.add(s); while (LOG.size() > 300) LOG.remove(0); } }
 
@@ -193,6 +196,7 @@ public class AbulixVpnService extends VpnService {
     private void startAll() {
         try {
             stopping = false;
+            final int myGen = ++gen;
             Cfg.assetDir = getFilesDir();
             Cfg.noGeo = false;
             AppStats.blocked.clear();
@@ -214,7 +218,7 @@ public class AbulixVpnService extends VpnService {
             foreground("متصل به " + n.name);
             final Context ctx = getApplicationContext();
             new Thread(() -> AppStats.begin(ctx), "abulix-stats-begin").start();
-            ticker();
+            ticker(myGen);
         } catch (Throwable e) {
             String m = e.getMessage() == null ? e.toString() : e.getMessage();
             if (e instanceof UnsatisfiedLinkError) m = "کتابخانه‌ی tun2socks لود نشد: " + m;
@@ -246,25 +250,36 @@ public class AbulixVpnService extends VpnService {
         }
     }
 
-    private void ticker() {
-        long lu = 0, ld = 0, since = 0;
+    /** شمارش مصرف. وقتی صفحه خاموش است هر ۱۰ ثانیه (نه هر ثانیه) بیدار می‌شود تا باتری کمتر خرج شود */
+    private void ticker(int myGen) {
+        long lu = 0, ld = 0, accU = 0, accD = 0;
         String day = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
         if (!day.equals(Store.getS("day", ""))) { Store.putS("day", day); Store.putL("dayUp", 0); Store.putL("dayDn", 0); }
-        long accU = 0, accD = 0;
-        while (state == 2 && !stopping) {
-            try { Thread.sleep(1000); } catch (InterruptedException e) { break; }
+        PowerManager pm = null;
+        try { pm = (PowerManager) getSystemService(POWER_SERVICE); } catch (Throwable ignored) { }
+        long lastT = SystemClock.elapsedRealtime(), lastFlush = lastT;
+        while (state == 2 && !stopping && gen == myGen) {
+            boolean on = true;
+            try { on = pm == null || pm.isInteractive(); } catch (Throwable ignored) { }
+            try { Thread.sleep(on ? 1000 : 10000); } catch (InterruptedException e) { break; }
+            if (state != 2 || stopping || gen != myGen) break;
             long[] st;
             try { st = TProxyService.TProxyGetStats(); } catch (Throwable t) { continue; }
             if (st == null || st.length < 4) continue;
+            long now = SystemClock.elapsedRealtime(), dt = Math.max(1, now - lastT);
+            lastT = now;
             long u = st[1], d = st[3];
             if (u < lu) lu = 0;      // شمارنده‌ی hev بعد از ساخت دوباره‌ی تونل صفر می‌شود
             if (d < ld) ld = 0;
             long du = Math.max(0, u - lu), dd = Math.max(0, d - ld);
             lu = u; ld = d;
-            upSp = du; dnSp = dd; sUp += du; sDn += dd; accU += du; accD += dd;
-            System.arraycopy(hUp, 1, hUp, 0, 59); System.arraycopy(hDn, 1, hDn, 0, 59);
-            hUp[59] = du; hDn[59] = dd;
-            if (++since >= 5) { flushTotals(accU, accD); accU = 0; accD = 0; since = 0; }
+            upSp = du * 1000 / dt; dnSp = dd * 1000 / dt;
+            sUp += du; sDn += dd; accU += du; accD += dd;
+            if (on) {
+                System.arraycopy(hUp, 1, hUp, 0, 59); System.arraycopy(hDn, 1, hDn, 0, 59);
+                hUp[59] = upSp; hDn[59] = dnSp;
+            }
+            if (now - lastFlush >= 15000) { flushTotals(accU, accD); accU = 0; accD = 0; lastFlush = now; }
         }
         flushTotals(accU, accD);
     }
