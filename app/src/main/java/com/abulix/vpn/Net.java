@@ -4,8 +4,11 @@ import android.os.SystemClock;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -15,35 +18,79 @@ import java.net.Proxy;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** شبکه: دریافت اشتراک با چند روش جایگزین، پینگ واقعی، IP خروجی */
+/** شبکه: دریافت اشتراک با چند روش جایگزین، پینگ واقعی، TCP-ping، تست سرعت، IP خروجی */
 final class Net {
     static final String[] UAS = {"v2rayNG/1.9.19", "v2rayN/6.60", "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"};
-    static final String TEST_URL = "http://cp.cloudflare.com/generate_204";
+    /** بعضی پنل‌ها بر اساس User-Agent فرمت دیگری (JSON سینگ‌باکس / Clash) می‌دهند و کانفیگ‌های بیشتری دارند */
+    static final String UA_SING = "sing-box/1.11.0";
+    static final String UA_CLASH = "ClashMeta/1.18.0";
+    static final String UA_HIDDIFY = "HiddifyNext/2.0.0 (android) like ClashMeta v2ray sing-box";
 
-    static final class Res { String body, method; }
+    // مهم: آدرس تست باید HTTPS باشد (اندروید HTTP ساده را روی بعضی مسیرها می‌بندد) و سبک باشد
+    static final String[] TEST_URLS = {"https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204", "https://www.google.com/generate_204"};
+
+    static final class Res { String body, method; String info = "", title = ""; }
     static final class Redirect extends Exception { final String url; Redirect(String u) { super("redirect"); url = u; } }
 
     static Proxy socks() { return socks(Cfg.SOCKS); }
     static Proxy socks(int port) { return new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", port)); }
 
-    // ---------- GET با دنبال کردن ریدایرکت (حتی http→https) ----------
-    static String httpGet(String url, Proxy px, int to) throws Exception { return httpGet(url, px, to, UAS[0], 0); }
+    // ---------- TLS بدون بررسی گواهی (فقط آخرین راه برای دریافت اشتراک از پنل‌های با گواهی خودامضا) ----------
+    private static SSLContext trustAll() throws Exception {
+        TrustManager[] tm = {new X509TrustManager() {
+            @Override public void checkClientTrusted(X509Certificate[] c, String a) { }
+            @Override public void checkServerTrusted(X509Certificate[] c, String a) { }
+            @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+        }};
+        SSLContext sc = SSLContext.getInstance("TLS");
+        sc.init(null, tm, new SecureRandom());
+        return sc;
+    }
 
-    static String httpGet(String url, Proxy px, int to, String ua, int depth) throws Exception {
+    // ---------- GET با دنبال کردن ریدایرکت (حتی http→https) ----------
+    static String httpGet(String url, Proxy px, int to) throws Exception { return fetch(url, px, to, UAS[0], new Res(), 0, false); }
+
+    static String fetch(String url, Proxy px, int to, String ua, Res out, int depth, boolean insecure) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(px);
+        if (insecure && c instanceof HttpsURLConnection) {
+            ((HttpsURLConnection) c).setSSLSocketFactory(trustAll().getSocketFactory());
+            ((HttpsURLConnection) c).setHostnameVerifier((h, s) -> true);
+        }
         c.setConnectTimeout(to); c.setReadTimeout(to); c.setInstanceFollowRedirects(false);
         c.setRequestProperty("User-Agent", ua);
         c.setRequestProperty("Accept", "*/*");
         int code = c.getResponseCode();
         if (code >= 300 && code < 400 && depth < 6) {
             String loc = c.getHeaderField("Location");
-            if (loc != null) return httpGet(new URL(new URL(url), loc).toString(), px, to, ua, depth + 1);
+            if (loc != null) return fetch(new URL(new URL(url), loc).toString(), px, to, ua, out, depth + 1, insecure);
         }
         if (code / 100 != 2) throw new Exception("HTTP " + code);
+        grab(c, out);
         return new String(readAll(c.getInputStream()), StandardCharsets.UTF_8);
+    }
+
+    private static void grab(HttpURLConnection c, Res out) {
+        try {
+            String ui = c.getHeaderField("Subscription-Userinfo");
+            if (ui != null && out.info.isEmpty()) out.info = ui;
+            String t = c.getHeaderField("Profile-Title");
+            if (t != null && out.title.isEmpty()) out.title = title(t);
+        } catch (Exception ignored) { }
+    }
+
+    static String title(String t) {
+        t = t.trim();
+        try {
+            if (t.toLowerCase().startsWith("base64:")) return Cfg.b64(t.substring(7)).trim();
+            return java.net.URLDecoder.decode(t, "UTF-8").trim();
+        } catch (Exception e) { return t; }
     }
 
     static byte[] readAll(InputStream in) throws Exception {
@@ -55,10 +102,10 @@ final class Net {
     }
 
     /** با چند User-Agent امتحان می‌کند (فقط اگر سرور جواب داده ولی رد کرده باشد) */
-    static String getUA(String url, Proxy px, int to) throws Exception {
+    static String getUA(String url, Proxy px, int to, String[] uas, Res out, boolean insecure) throws Exception {
         Exception last = null;
-        for (String ua : UAS) {
-            try { return httpGet(url, px, to, ua, 0); }
+        for (String ua : uas) {
+            try { return fetch(url, px, to, ua, out, 0, insecure); }
             catch (Exception e) {
                 last = e;
                 if (e.getMessage() == null || !e.getMessage().startsWith("HTTP ")) throw e; // خطای شبکه؛ UA مشکل نیست
@@ -116,7 +163,7 @@ final class Net {
     }
 
     /** اتصال مستقیم به IP با SNI/Host اصلی و بررسی گواهی */
-    static String viaIp(String ip, URL u, String ua) throws Exception {
+    static String viaIp(String ip, URL u, String ua, Res out) throws Exception {
         boolean tls = u.getProtocol().equals("https");
         int port = u.getPort() > 0 ? u.getPort() : (tls ? 443 : 80);
         Socket s = new Socket();
@@ -145,16 +192,21 @@ final class Net {
                 throw new Redirect(new URL(u, line.substring(9).trim()).toString());
         }
         if (!status.contains(" 200")) throw new Exception(status);
+        for (String line : head.split("\r\n")) {
+            String lo = line.toLowerCase();
+            if (lo.startsWith("subscription-userinfo:") && out.info.isEmpty()) out.info = line.substring(22).trim();
+            if (lo.startsWith("profile-title:") && out.title.isEmpty()) out.title = title(line.substring(14));
+        }
         byte[] body = java.util.Arrays.copyOfRange(raw, he + 4, raw.length);
         if (head.toLowerCase().contains("transfer-encoding: chunked")) body = unchunk(body);
         return new String(body, StandardCharsets.UTF_8);
     }
 
-    static String fetchByDoh(URL u, int depth) throws Exception {
+    static String fetchByDoh(URL u, int depth, String ua, Res out) throws Exception {
         Exception last = new Exception("DNS امن: آدرس پیدا نشد");
         for (String ip : doh(u.getHost())) {
-            try { return viaIp(ip, u, UAS[0]); }
-            catch (Redirect r) { if (depth < 5) return fetchByDoh(new URL(r.url), depth + 1); }
+            try { return viaIp(ip, u, ua, out); }
+            catch (Redirect r) { if (depth < 5) return fetchByDoh(new URL(r.url), depth + 1, ua, out); }
             catch (Exception e) { last = e; }
         }
         throw last;
@@ -190,20 +242,33 @@ final class Net {
         return m.length() > 60 ? m.substring(0, 60) : m;
     }
 
-    /** دریافت اشتراک: ۱) اینترنت خودت ۲) از طریق پروکسی (اگر وصلی) ۳) DNS امن (DoH) */
-    static Res fetchSub(String url) throws Exception {
+    /**
+     * دریافت اشتراک: ۱) اینترنت خودت ۲) از طریق پروکسی (اگر وصلی) ۳) DNS امن (DoH) ۴) TLS بدون بررسی گواهی (برای پنل‌های خودامضا)
+     * quick=true: اگر سرور جواب HTTP داد (مثل 403) سراغ روش‌های بعدی نرود (برای درخواست‌های ثانویه).
+     */
+    static Res fetchSub(String url, String[] uas, boolean quick) throws Exception {
+        url = url.trim();
         Res r = new Res();
         StringBuilder err = new StringBuilder();
-        try { r.body = getUA(url, Proxy.NO_PROXY, 15000); r.method = "مستقیم"; return r; }
-        catch (Exception e) { err.append("مستقیم: ").append(why(e)); }
+        try { r.body = getUA(url, Proxy.NO_PROXY, 15000, uas, r, false); r.method = "مستقیم"; return r; }
+        catch (Exception e) {
+            err.append("مستقیم: ").append(why(e));
+            if (quick && e.getMessage() != null && e.getMessage().startsWith("HTTP ")) throw e;
+        }
         if (AbulixVpnService.state == 2) {
-            try { r.body = getUA(url, socks(), 20000); r.method = "از طریق پروکسی"; return r; }
+            try { r.body = getUA(url, socks(), 20000, uas, r, false); r.method = "از طریق پروکسی"; return r; }
             catch (Exception e) { err.append(" | پروکسی: ").append(why(e)); }
         }
-        try { r.body = fetchByDoh(new URL(url), 0); r.method = "DNS امن"; return r; }
+        try { r.body = fetchByDoh(new URL(url), 0, uas[0], r); r.method = "DNS امن"; return r; }
         catch (Exception e) { err.append(" | DNS امن: ").append(why(e)); }
+        if (url.toLowerCase().startsWith("https")) {
+            try { r.body = getUA(url, Proxy.NO_PROXY, 15000, uas, r, true); r.method = "مستقیم (گواهی خودامضا)"; return r; }
+            catch (Exception e) { err.append(" | گواهی: ").append(why(e)); }
+        }
         throw new Exception(err.toString());
     }
+
+    static Res fetchSub(String url) throws Exception { return fetchSub(url, UAS, false); }
 
     // ---------- tests ----------
     static long delay(String url, Proxy px, int to) {
@@ -211,6 +276,7 @@ final class Net {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(px);
             c.setConnectTimeout(to); c.setReadTimeout(to); c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent", UAS[0]);
+            c.setUseCaches(false);
             long t = SystemClock.elapsedRealtime();
             int code = c.getResponseCode();
             long d = SystemClock.elapsedRealtime() - t;
@@ -221,12 +287,65 @@ final class Net {
 
     static long delay(String url, boolean proxy, int to) { return delay(url, proxy ? socks() : Proxy.NO_PROXY, to); }
 
-    static long ping() {
-        long a = delay(TEST_URL, true, 6000);
-        long b = delay(TEST_URL, true, 6000);
-        if (a < 0) return b;
-        if (b < 0) return a;
-        return Math.min(a, b);
+    /** «ریل دیلی»: زمان یک درخواست کامل HTTPS از داخل پروکسی (دو بار، بهترین). -1 = ناموفق */
+    static long best(Proxy px, int to) {
+        String ok = null; long a = -1;
+        for (String u : TEST_URLS) { a = delay(u, px, to); if (a >= 0) { ok = u; break; } }
+        if (ok == null) return -1;
+        long b = delay(ok, px, to);
+        return b >= 0 ? Math.min(a, b) : a;
+    }
+
+    static long ping() { return best(socks(), 6000); }
+
+    private static final Map<String, String> DNS_CACHE = new ConcurrentHashMap<>();
+
+    /** پینگ TCP تا خود سرور (بدون پروکسی). -1 = ناموفق */
+    static long tcpPing(String host, int port) {
+        try {
+            String ip = DNS_CACHE.get(host);
+            if (ip == null) { ip = resolve(host); DNS_CACHE.put(host, ip); }
+            long best = -1;
+            for (int i = 0; i < 2; i++) {
+                Socket s = new Socket();
+                try {
+                    long t = SystemClock.elapsedRealtime();
+                    s.connect(new InetSocketAddress(ip, port), i == 0 ? 4000 : 3000);
+                    long d = SystemClock.elapsedRealtime() - t;
+                    if (best < 0 || d < best) best = d;
+                } catch (Exception ignored) {
+                } finally { try { s.close(); } catch (Exception ignored) { } }
+            }
+            return best;
+        } catch (Exception e) { return -1; }
+    }
+
+    /** سرعت دانلود تقریبی (Mbps) از داخل پروکسی؛ کم‌مصرف: حداکثر maxBytes بایت. -1 = ناموفق */
+    static double speedMbps(Proxy px, int maxBytes, int maxMs) {
+        String[] urls = {"https://speed.cloudflare.com/__down?bytes=" + maxBytes, "https://cachefly.cachefly.net/1mb.test"};
+        for (String u : urls) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(u).openConnection(px);
+                c.setConnectTimeout(8000); c.setReadTimeout(8000); c.setUseCaches(false);
+                c.setRequestProperty("User-Agent", UAS[0]);
+                long t0 = SystemClock.elapsedRealtime(), tf = -1, total = 0;
+                InputStream in = c.getInputStream();
+                byte[] buf = new byte[16384]; int r;
+                while ((r = in.read(buf)) > 0) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (tf < 0) tf = now;
+                    total += r;
+                    if (total >= maxBytes || now - t0 > maxMs) break;
+                }
+                in.close();
+                long dt = SystemClock.elapsedRealtime() - (tf < 0 ? t0 : tf);
+                if (total < 60_000 || dt <= 0) continue;
+                return total * 8.0 / (dt / 1000.0) / 1e6;
+            } catch (Exception ignored) {
+            } finally { if (c != null) { try { c.disconnect(); } catch (Exception ignored) { } } }
+        }
+        return -1;
     }
 
     /** {ip, کشور، کد کشور} */
@@ -234,6 +353,10 @@ final class Net {
         try {
             JSONObject j = new JSONObject(httpGet("https://ipwho.is/", socks(), 8000));
             if (j.optBoolean("success", true)) return new String[]{j.optString("ip"), j.optString("country"), j.optString("country_code")};
+        } catch (Exception ignored) { }
+        try {
+            JSONObject j = new JSONObject(httpGet("https://ipinfo.io/json", socks(), 8000));
+            return new String[]{j.optString("ip"), j.optString("country"), j.optString("country")};
         } catch (Exception ignored) { }
         try {
             JSONObject j = new JSONObject(httpGet("http://ip-api.com/json/?fields=query,country,countryCode", socks(), 8000));

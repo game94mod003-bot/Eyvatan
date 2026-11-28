@@ -29,3 +29,18 @@ if [ ! -f "$OUT/libsingbox.so" ]; then
   echo "::warning::sing-box android build not found; app will run with Xray only"
 fi
 ls -la "$OUT"
+
+# فایل‌های geoip/geosite برای مستقیم‌کردن ایران (اختیاری؛ اگر دانلود نشد برنامه فقط با لیست دامنه‌ها کار می‌کند)
+echo "== geo files (Iran rules) =="
+ASSETS="app/src/main/assets"
+mkdir -p "$ASSETS"
+GBASE="https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download"
+for f in geoip.dat geosite.dat; do
+  if curl -fsSL --retry 3 --max-time 120 "$GBASE/$f" -o "$ASSETS/$f" && [ "$(stat -c%s "$ASSETS/$f")" -gt 10000 ]; then
+    echo "$f OK ($(stat -c%s "$ASSETS/$f") bytes)"
+  else
+    rm -f "$ASSETS/$f"
+    echo "::warning::$f could not be downloaded; Iran direct-routing will use the domain list only"
+  fi
+done
+ls -la "$ASSETS" || true

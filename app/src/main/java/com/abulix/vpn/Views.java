@@ -130,3 +130,138 @@ class GraphView extends View {
         c.drawPath(line, p);
     }
 }
+
+/** نوار حجم باقی‌مانده با انیمیشن پر شدن */
+class QuotaBar extends View {
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private float target = 0, shown = 0;
+    private int col = 0;
+    QuotaBar(Context c) { super(c); }
+    /** used: بین ۰ تا ۱ (سهم مصرف‌شده) */
+    void set(float used) {
+        target = Math.max(0f, Math.min(1f, used));
+        col = target > 0.9f ? 0xFFFF5252 : target > 0.7f ? 0xFFFFB74D : 0;
+        invalidate();
+    }
+    @Override protected void onMeasure(int w, int h) {
+        setMeasuredDimension(MeasureSpec.getSize(w), (int) (getResources().getDisplayMetrics().density * 10));
+    }
+    @Override protected void onDraw(Canvas c) {
+        int w = getWidth(), h = getHeight();
+        p.setStyle(Paint.Style.FILL); p.setShader(null); p.setColor(0x33FFFFFF);
+        c.drawRoundRect(new RectF(0, 0, w, h), h / 2f, h / 2f, p);
+        shown += (target - shown) * 0.12f;
+        boolean going = Math.abs(target - shown) > 0.002f;
+        if (!going) shown = target;
+        float fw = Math.max(h, w * shown);
+        if (shown > 0) {
+            if (col != 0) p.setColor(col);
+            else p.setShader(new LinearGradient(0, 0, w, 0, Th.a1(), Th.a2(), Shader.TileMode.CLAMP));
+            c.drawRoundRect(new RectF(0, 0, fw, h), h / 2f, h / 2f, p);
+            p.setShader(null);
+        }
+        if (going && isShown()) postInvalidateOnAnimation();
+    }
+}
+
+/** آیکن‌های نوار پایین (با کشیدن مستقیم؛ بدون فایل تصویر) و پرش انیمیشنی هنگام انتخاب */
+class TabIcon extends View {
+    private final int type;
+    private boolean on;
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    TabIcon(Context c, int type) { super(c); this.type = type; }
+    void setOn(boolean v) {
+        if (v == on) return;
+        on = v; invalidate();
+        if (v && Th.anim()) {
+            animate().cancel(); setScaleX(0.75f); setScaleY(0.75f);
+            animate().scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(new android.view.animation.OvershootInterpolator(3f)).start();
+        }
+    }
+    @Override protected void onMeasure(int w, int h) {
+        int s = (int) (getResources().getDisplayMetrics().density * 26);
+        setMeasuredDimension(s, s);
+    }
+    @Override protected void onDraw(Canvas c) {
+        float w = getWidth(), d = getResources().getDisplayMetrics().density;
+        int col = on ? Th.a1() : 0xFF9AA6C8;
+        p.setColor(col); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2f * d);
+        p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+        float u = w / 24f;
+        switch (type) {
+            case 0: { // خانه
+                Path h = new Path();
+                h.moveTo(3 * u, 11.5f * u); h.lineTo(12 * u, 3.5f * u); h.lineTo(21 * u, 11.5f * u);
+                h.moveTo(5.5f * u, 10 * u); h.lineTo(5.5f * u, 20 * u); h.lineTo(18.5f * u, 20 * u); h.lineTo(18.5f * u, 10 * u);
+                c.drawPath(h, p);
+                c.drawRect(10 * u, 14 * u, 14 * u, 20 * u, p);
+                break;
+            }
+            case 1: { // زنجیر (اشتراک)
+                c.save(); c.rotate(-45, 12 * u, 12 * u);
+                c.drawRoundRect(new RectF(1.5f * u, 8.5f * u, 12.5f * u, 15.5f * u), 3.5f * u, 3.5f * u, p);
+                c.drawRoundRect(new RectF(11.5f * u, 8.5f * u, 22.5f * u, 15.5f * u), 3.5f * u, 3.5f * u, p);
+                c.restore();
+                break;
+            }
+            case 2: { // نمودار
+                c.drawLine(5 * u, 20 * u, 5 * u, 13 * u, p);
+                c.drawLine(12 * u, 20 * u, 12 * u, 5 * u, p);
+                c.drawLine(19 * u, 20 * u, 19 * u, 9 * u, p);
+                break;
+            }
+            case 3: { // برنامه‌ها
+                float s = 7 * u, g = 3 * u, o = 3.5f * u;
+                for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) {
+                    float x = o + i * (s + g), y = o + j * (s + g);
+                    c.drawRoundRect(new RectF(x, y, x + s, y + s), 2 * u, 2 * u, p);
+                }
+                break;
+            }
+            default: { // تنظیمات
+                c.drawCircle(12 * u, 12 * u, 3.4f * u, p);
+                for (int k = 0; k < 8; k++) {
+                    double a = Math.PI * k / 4;
+                    c.drawLine((float) (12 * u + Math.cos(a) * 6.8f * u), (float) (12 * u + Math.sin(a) * 6.8f * u),
+                            (float) (12 * u + Math.cos(a) * 9.5f * u), (float) (12 * u + Math.sin(a) * 9.5f * u), p);
+                }
+                c.drawCircle(12 * u, 12 * u, 6.8f * u, p);
+            }
+        }
+    }
+}
+
+/** آیکن سرعت‌سنج (دکمه‌ی تست سرعت بالا راست) با عقربه‌ی زنده */
+class SpeedIcon extends View {
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    SpeedIcon(Context c) {
+        super(c);
+        setBackground(null);
+    }
+    @Override protected void onMeasure(int w, int h) {
+        int s = (int) (getResources().getDisplayMetrics().density * 40);
+        setMeasuredDimension(s, s);
+    }
+    @Override protected void onDraw(Canvas c) {
+        float w = getWidth(), d = getResources().getDisplayMetrics().density, cx = w / 2, cy = w / 2 + 3 * d, R = w * 0.36f;
+        p.setStyle(Paint.Style.FILL); p.setColor(0x26FFFFFF);
+        c.drawCircle(w / 2, w / 2, w / 2 - 1 * d, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.4f * d); p.setStrokeCap(Paint.Cap.ROUND);
+        p.setShader(new LinearGradient(0, 0, w, 0, Th.a1(), Th.a2(), Shader.TileMode.CLAMP));
+        c.drawArc(new RectF(cx - R, cy - R, cx + R, cy + R), 165, 210, false, p);
+        p.setShader(null);
+        p.setColor(0x88FFFFFF); p.setStrokeWidth(1.6f * d);
+        for (int k = 0; k <= 4; k++) {
+            double a = Math.toRadians(165 + 52.5 * k);
+            c.drawLine((float) (cx + Math.cos(a) * (R - 5 * d)), (float) (cy + Math.sin(a) * (R - 5 * d)),
+                    (float) (cx + Math.cos(a) * (R - 2 * d)), (float) (cy + Math.sin(a) * (R - 2 * d)), p);
+        }
+        long t = System.currentTimeMillis();
+        double sw = Th.anim() ? Math.sin(t / 700.0) * 0.5 + 0.5 : 0.7;
+        double a = Math.toRadians(165 + 210 * (0.25 + 0.6 * sw));
+        p.setColor(Th.a1()); p.setStrokeWidth(2.6f * d);
+        c.drawLine(cx, cy, (float) (cx + Math.cos(a) * (R - 6 * d)), (float) (cy + Math.sin(a) * (R - 6 * d)), p);
+        p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy, 3 * d, p);
+        if (Th.anim() && isShown()) postInvalidateDelayed(40);
+    }
+}

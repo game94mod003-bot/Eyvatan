@@ -3,13 +3,20 @@ package com.abulix.vpn;
 import android.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.File;
 import java.net.URLDecoder;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /** پارس لینک‌های کانفیگ و ساخت JSON برای Xray و sing-box */
 final class Cfg {
     static final int SOCKS = 10808;
+
+    /** پوشه‌ی فایل‌های geoip/geosite (توسط سرویس تنظیم می‌شود) */
+    static volatile File assetDir;
+    /** اگر هسته به‌خاطر فایل geo بالا نیامد، یک بار بدون آن‌ها تلاش می‌کنیم */
+    static volatile boolean noGeo = false;
 
     static final class Node {
         String link, proto, name = "", host = "", id = "", method = "";
@@ -21,12 +28,20 @@ final class Cfg {
         String a() { return addr == null || addr.isEmpty() ? host : addr; }
         /** Host برای ws/httpupgrade/xhttp */
         String hh() { return !g("hostH").isEmpty() ? g("hostH") : !g("sni").isEmpty() ? g("sni") : host; }
+        /** پروتکل‌های مبتنی بر UDP (TCP-ping برایشان بی‌معنی است) */
+        boolean udp() { return proto.equals("hysteria2") || proto.equals("hysteria") || proto.equals("tuic"); }
+        /** پروتکل‌هایی که فقط sing-box بلدشان است */
+        boolean singOnly() { return udp() || proto.equals("anytls"); }
     }
 
     static final class Built { String json, lib, core; }
 
     // ---------- helpers ----------
-    static String dec(String s) { try { return URLDecoder.decode(s, "UTF-8"); } catch (Exception e) { return s; } }
+    static String dec(String s) {
+        try { return URLDecoder.decode(s.replace("+", "%2B"), "UTF-8"); } catch (Exception e) { return s; }
+    }
+    /** مثل dec ولی + را فاصله می‌کند (برای نام‌ها و مقادیر query) */
+    static String decQ(String s) { try { return URLDecoder.decode(s, "UTF-8"); } catch (Exception e) { return s; } }
 
     static String b64(String s) {
         s = s.trim().replace('-', '+').replace('_', '/').replaceAll("\\s", "");
@@ -36,14 +51,16 @@ final class Cfg {
 
     private static void hostPort(Node n, String hp) {
         hp = hp.trim();
-        if (hp.endsWith("/")) hp = hp.substring(0, hp.length() - 1);
+        int sl = hp.indexOf('/');
+        if (sl >= 0 && !hp.startsWith("[")) hp = hp.substring(0, sl);
+        else if (sl >= 0) { int e0 = hp.indexOf(']'); if (sl > e0) hp = hp.substring(0, sl); }
         if (hp.startsWith("[")) {
             int e = hp.indexOf(']');
             n.host = hp.substring(1, e);
-            if (hp.length() > e + 2) n.port = Integer.parseInt(hp.substring(e + 2));
+            if (hp.length() > e + 2) n.port = Integer.parseInt(hp.substring(e + 2).trim());
         } else {
             int c = hp.lastIndexOf(':');
-            if (c > 0) { n.host = hp.substring(0, c); n.port = Integer.parseInt(hp.substring(c + 1)); }
+            if (c > 0) { n.host = hp.substring(0, c); n.port = Integer.parseInt(hp.substring(c + 1).trim()); }
             else n.host = hp;
         }
     }
@@ -52,7 +69,7 @@ final class Cfg {
         if (qs == null || qs.isEmpty()) return;
         for (String kv : qs.split("&")) {
             int e = kv.indexOf('=');
-            if (e > 0) n.q.put(kv.substring(0, e), dec(kv.substring(e + 1)));
+            if (e > 0) n.q.put(kv.substring(0, e), decQ(kv.substring(e + 1)));
         }
     }
 
@@ -60,9 +77,12 @@ final class Cfg {
         String t = n.g("type"); if (!t.isEmpty() && n.g("net").isEmpty()) n.q.put("net", t);
         if (n.g("net").isEmpty()) n.q.put("net", "tcp");
         String s = n.g("security"); if (!s.isEmpty()) n.q.put("sec", s);
-        if (n.g("sec").isEmpty()) n.q.put("sec", n.proto.equals("trojan") || n.proto.equals("hysteria2") || n.proto.equals("hysteria") || n.proto.equals("tuic") ? "tls" : "none");
-        if (n.g("insecure").isEmpty()) n.q.put("insecure", !n.g("allowInsecure").isEmpty() ? n.g("allowInsecure") : n.g("allow_insecure"));
-        if (n.g("sni").isEmpty() && !n.g("peer").isEmpty()) n.q.put("sni", n.g("peer"));
+        if (n.g("sec").isEmpty()) n.q.put("sec", n.proto.equals("trojan") || n.udp() || n.proto.equals("anytls") ? "tls" : "none");
+        if (n.g("insecure").isEmpty()) {
+            String a = n.g("allowInsecure");
+            if (a.isEmpty()) a = n.g("allow_insecure");
+            n.q.put("insecure", a);
+        }
         if (n.g("svc").isEmpty()) n.q.put("svc", n.g("serviceName"));
         if (n.g("hostH").isEmpty()) n.q.put("hostH", n.g("host"));
         if (n.name.isEmpty()) n.name = n.host + ":" + n.port;
@@ -73,26 +93,30 @@ final class Cfg {
             link = link.trim();
             int h = link.indexOf("://");
             if (h < 0) return null;
-            String sch = link.substring(0, h).toLowerCase();
+            String sch = link.substring(0, h).toLowerCase(Locale.ROOT);
             String rest = link.substring(h + 3);
             Node n = new Node(); n.link = link;
             int f = rest.indexOf('#');
-            if (f >= 0) { n.name = dec(rest.substring(f + 1)).trim(); rest = rest.substring(0, f); }
+            if (f >= 0) { n.name = decQ(rest.substring(f + 1)).trim(); rest = rest.substring(0, f); }
 
             if (sch.equals("vmess")) {
                 JSONObject j = new JSONObject(b64(rest));
-                n.proto = "vmess"; n.host = j.optString("add"); n.port = Integer.parseInt(j.optString("port", "443"));
-                n.id = j.optString("id"); n.aid = Integer.parseInt(j.optString("aid", "0").isEmpty() ? "0" : j.optString("aid", "0"));
+                n.proto = "vmess"; n.host = j.optString("add").trim(); n.port = Integer.parseInt(j.optString("port", "443").trim());
+                n.id = j.optString("id"); String aid = j.optString("aid", "0"); n.aid = aid.isEmpty() ? 0 : Integer.parseInt(aid.trim());
                 n.method = j.optString("scy", "auto");
                 if (n.name.isEmpty()) n.name = j.optString("ps");
-                n.q.put("net", j.optString("net", "tcp"));
+                String net = j.optString("net", "tcp");
+                n.q.put("net", net.isEmpty() ? "tcp" : net);
                 n.q.put("sec", j.optString("tls").equals("tls") ? "tls" : "none");
                 n.q.put("sni", j.optString("sni"));
                 n.q.put("host", j.optString("host"));
                 n.q.put("path", j.optString("path"));
+                if (net.equals("grpc")) n.q.put("svc", j.optString("path"));
+                if (net.equals("kcp") || net.equals("mkcp")) n.q.put("seed", j.optString("path"));
                 n.q.put("alpn", j.optString("alpn"));
                 n.q.put("fp", j.optString("fp"));
                 n.q.put("headerType", j.optString("type"));
+                n.q.put("allowInsecure", j.optString("allowInsecure", "0"));
                 norm(n);
                 return n.host.isEmpty() ? null : n;
             }
@@ -102,6 +126,16 @@ final class Cfg {
             if (qi >= 0) { qs = rest.substring(qi + 1); rest = rest.substring(0, qi); }
             if (rest.endsWith("/")) rest = rest.substring(0, rest.length() - 1);
             query(n, qs);
+
+            if (sch.equals("hysteria")) {
+                n.proto = "hysteria";
+                hostPort(n, rest);
+                n.id = n.g("auth");
+                if (n.g("sni").isEmpty()) n.q.put("sni", n.g("peer"));
+                n.q.put("sec", "tls");
+                norm(n);
+                return n.host.isEmpty() ? null : n;
+            }
 
             if (sch.equals("ss")) {
                 n.proto = "ss";
@@ -119,20 +153,25 @@ final class Cfg {
                 n.method = ui.substring(0, c); n.id = ui.substring(c + 1);
                 hostPort(n, hp);
                 norm(n);
-                return n;
+                return n.host.isEmpty() ? null : n;
             }
 
             int at = rest.lastIndexOf('@');
             if (at < 0) return null;
-            n.id = dec(rest.substring(0, at));
+            String user = dec(rest.substring(0, at));
+            n.id = user;
             hostPort(n, rest.substring(at + 1));
             switch (sch) {
                 case "vless": n.proto = "vless"; break;
                 case "trojan": n.proto = "trojan"; break;
                 case "hysteria2": case "hy2": n.proto = "hysteria2"; n.q.put("sec", "tls"); break;
-                case "hysteria": n.proto = "hysteria"; n.q.put("sec", "tls"); break;
-                case "tuic": n.proto = "tuic"; n.q.put("sec", "tls"); break;
-                case "socks": case "socks5": n.proto = "socks"; break;
+                case "anytls": n.proto = "anytls"; break;
+                case "tuic": {
+                    n.proto = "tuic"; n.q.put("sec", "tls");
+                    int c = user.indexOf(':');
+                    if (c >= 0) { n.id = user.substring(0, c); n.q.put("pw", user.substring(c + 1)); }
+                    break;
+                }
                 default: return null;
             }
             norm(n);
@@ -143,10 +182,16 @@ final class Cfg {
     }
 
     static boolean supported(String line) {
-        String l = line.toLowerCase();
+        String l = line.toLowerCase(Locale.ROOT);
         return l.startsWith("vless://") || l.startsWith("vmess://") || l.startsWith("trojan://")
                 || l.startsWith("ss://") || l.startsWith("hysteria2://") || l.startsWith("hy2://")
-                || l.startsWith("hysteria://") || l.startsWith("tuic://") || l.startsWith("socks://") || l.startsWith("socks5://");
+                || l.startsWith("hysteria://") || l.startsWith("tuic://") || l.startsWith("anytls://");
+    }
+
+    /** کلید یکتا برای حذف کانفیگ‌های تکراری */
+    static String key(Node n) {
+        return n.proto + "|" + n.host.toLowerCase(Locale.ROOT) + "|" + n.port + "|" + n.id + "|" + n.g("net") + "|"
+                + n.g("path") + "|" + n.g("svc") + "|" + n.g("sni") + "|" + n.g("pbk") + "|" + n.g("pw");
     }
 
     // ---------- JSON utils ----------
@@ -161,37 +206,47 @@ final class Cfg {
         s = n.g("hostH"); return s.isEmpty() ? n.host : s;
     }
     static boolean truthy(String s) { return s.equals("1") || s.equalsIgnoreCase("true"); }
+    static int toInt(String s, int d) { try { return Integer.parseInt(s.trim()); } catch (Exception e) { return d; } }
 
     // ---------- rule lists ----------
     static final String[] ADS = {"doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
             "ads.youtube.com", "adnxs.com", "adcolony.com", "unityads.unity3d.com", "applovin.com", "mopub.com",
             "chartboost.com", "vungle.com", "ads.tiktok.com", "analytics.google.com", "app-measurement.com",
-            "graph.facebook.com/ads", "supersonicads.com", "inmobi.com", "startapp.com"};
+            "supersonicads.com", "inmobi.com", "startapp.com"};
     static final String[] GOOGLE_UPD = {"dl.google.com", "gvt1.com", "gvt2.com", "play-fe.googleapis.com"};
-    static final String[] IR = {"ir", "aparat.com", "digikala.com", "shaparak.ir", "snapp.ir", "tapsi.ir"};
+    /** سایت‌ها و سرویس‌های ایرانی که پسوندشان .ir نیست (خود .ir جداگانه با «ir» پوشش داده می‌شود) */
+    static final String[] IR = {"ir", "aparat.com", "digikala.com", "filimo.com", "telewebion.com", "bale.ai", "eitaa.com",
+            "gap.im", "igap.net", "sapp.ir", "shaparak.ir", "snapp.ir", "snappfood.ir", "tapsi.ir", "flightio.com",
+            "jabama.com", "torob.com", "sheypoor.com", "basalam.com", "zarinpal.com", "nobitex.ir", "wallex.ir",
+            "ramzinex.com", "tgju.org", "varzesh3.com", "digiato.com", "virgool.io", "fidibo.com", "taaghche.com",
+            "sibche.com", "namava.ir", "bama.ir", "divar.ir", "mci.ir", "irancell.ir", "rightel.ir", "sb24.com",
+            "tejaratbank.ir", "bankmellat.ir", "bmi.ir", "parsian-bank.ir", "bsi.ir", "post.ir", "ikco.ir", "dkstatics.com"};
     static final String[] PRIVATE = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10", "fc00::/7"};
 
-    // ---------- core selection & build ----------
-    static Built build(String nativeDir, Node n) throws Exception { return build(nativeDir, n, SOCKS); }
+    static boolean geo() {
+        File d = assetDir;
+        return !noGeo && d != null && new File(d, "geoip.dat").length() > 10000 && new File(d, "geosite.dat").length() > 10000;
+    }
 
-    static Built build(String nativeDir, Node n, int port) throws Exception {
+    // ---------- core selection & build ----------
+    static Built build(String nativeDir, Node n) throws Exception { return build(nativeDir, n, SOCKS, false); }
+
+    static Built build(String nativeDir, Node n, int port, boolean test) throws Exception {
         String pref = Store.getS("core", "auto");
         boolean sing;
         boolean xhttp = n.g("net").equals("xhttp") || n.g("net").equals("splithttp");
-        boolean udpProto = n.proto.equals("hysteria2") || n.proto.equals("hysteria") || n.proto.equals("tuic");
-        if (n.g("net").equals("kcp")) xhttp = true;
-        if (udpProto) sing = true;
+        if (n.singOnly()) sing = true;
         else if (xhttp) sing = false;
         else sing = pref.equals("singbox");
-        String have = java.util.Arrays.toString(new java.io.File(nativeDir).list());
-        java.io.File sb = new java.io.File(nativeDir, "libsingbox.so");
-        java.io.File xr = new java.io.File(nativeDir, "libxray.so");
-        if (sing && !sb.exists()) { if (udpProto) throw new Exception("هسته sing-box در این نسخه موجود نیست"); sing = false; }
+        String have = java.util.Arrays.toString(new File(nativeDir).list());
+        File sb = new File(nativeDir, "libsingbox.so");
+        File xr = new File(nativeDir, "libxray.so");
+        if (sing && !sb.exists()) { if (n.singOnly()) throw new Exception("این نوع کانفیگ (" + n.proto + ") به هسته sing-box نیاز دارد و در این نسخه موجود نیست"); sing = false; }
         if (!sing && !xr.exists()) { if (sb.exists() && !xhttp) sing = true; else throw new Exception("هسته Xray در برنامه نیست. فایل‌های موجود: " + have); }
         Built b = new Built();
         b.core = sing ? "sing-box" : "xray";
         b.lib = sing ? "libsingbox.so" : "libxray.so";
-        b.json = (sing ? singbox(n, port) : xray(n, port)).toString();
+        b.json = (sing ? singbox(n, port, test) : xray(n, port, test)).toString();
         return b;
     }
 
@@ -204,7 +259,7 @@ final class Cfg {
             case "ws": case "grpc": case "httpupgrade": case "xhttp": xn = net; break;
             case "splithttp": xn = "xhttp"; break;
             case "h2": case "http": xn = "h2"; break;
-            case "kcp": xn = "kcp"; break;
+            case "kcp": case "mkcp": xn = "kcp"; break;
             default: xn = "tcp";
         }
         s.put("network", xn);
@@ -215,7 +270,12 @@ final class Cfg {
                 if (!host.isEmpty()) w.put("headers", new JSONObject().put("Host", host));
                 s.put("wsSettings", w); break;
             }
-            case "grpc": s.put("grpcSettings", new JSONObject().put("serviceName", n.g("svc"))); break;
+            case "grpc": {
+                JSONObject g = new JSONObject().put("serviceName", n.g("svc"));
+                if (n.g("mode").equals("multi")) g.put("multiMode", true);
+                if (!n.g("authority").isEmpty()) g.put("authority", n.g("authority"));
+                s.put("grpcSettings", g); break;
+            }
             case "httpupgrade": s.put("httpupgradeSettings", new JSONObject().put("path", path.isEmpty() ? "/" : path).put("host", host)); break;
             case "xhttp": {
                 JSONObject x = new JSONObject().put("path", path.isEmpty() ? "/" : path).put("host", host);
@@ -223,9 +283,12 @@ final class Cfg {
                 if (!n.g("extra").isEmpty()) { try { x.put("extra", new JSONObject(n.g("extra"))); } catch (Exception ignored) { } }
                 s.put("xhttpSettings", x); break;
             }
-            case "kcp": s.put("kcpSettings", new JSONObject().put("header", new JSONObject().put("type", n.g("headerType").isEmpty() ? "none" : n.g("headerType")))
-                    .put("seed", n.g("seed"))); break;
             case "h2": s.put("httpSettings", new JSONObject().put("path", path.isEmpty() ? "/" : path).put("host", split(host))); break;
+            case "kcp": {
+                JSONObject k = new JSONObject().put("header", new JSONObject().put("type", n.g("headerType").isEmpty() ? "none" : n.g("headerType")));
+                if (!n.g("seed").isEmpty()) k.put("seed", n.g("seed"));
+                s.put("kcpSettings", k); break;
+            }
             default:
                 if (n.g("headerType").equals("http")) {
                     JSONObject req = new JSONObject().put("version", "1.1").put("method", "GET")
@@ -250,7 +313,7 @@ final class Cfg {
         return s;
     }
 
-    static JSONObject xray(Node n, int port) throws Exception {
+    static JSONObject xray(Node n, int port, boolean test) throws Exception {
         JSONObject o = new JSONObject().put("tag", "proxy");
         switch (n.proto) {
             case "vless": {
@@ -269,51 +332,43 @@ final class Cfg {
                 o.put("protocol", "trojan").put("settings", new JSONObject().put("servers", arr(new JSONObject()
                         .put("address", n.a()).put("port", n.port).put("password", n.id))));
                 break;
-            case "socks": {
-                JSONObject sv = new JSONObject().put("address", n.a()).put("port", n.port);
-                String ui = n.id;
-                if (!ui.isEmpty() && !ui.contains(":")) { try { ui = b64(ui); } catch (Exception ignored) { } }
-                int ci = ui.indexOf(':');
-                if (ci > 0) sv.put("users", arr(new JSONObject().put("user", ui.substring(0, ci)).put("pass", ui.substring(ci + 1))));
-                o.put("protocol", "socks").put("settings", new JSONObject().put("servers", arr(sv)));
-                break;
-            }
             case "ss":
                 o.put("protocol", "shadowsocks").put("settings", new JSONObject().put("servers", arr(new JSONObject()
                         .put("address", n.a()).put("port", n.port).put("method", n.method).put("password", n.id))));
                 break;
             default: throw new Exception("پروتکل " + n.proto + " با Xray پشتیبانی نمی‌شود");
         }
-        boolean frag = false;
-        if (!n.proto.equals("ss") && !n.proto.equals("socks")) {
-            JSONObject ss0 = xrayStream(n);
-            frag = Store.getB("fragment", false) && (n.g("sec").equals("tls") || n.g("sec").equals("reality"));
-            if (frag) ss0.put("sockopt", new JSONObject().put("dialerProxy", "frag"));
-            o.put("streamSettings", ss0);
-        }
-        if (Store.getB("mux", false) && n.g("flow").isEmpty() && !n.g("net").equals("grpc"))
+        if (!n.proto.equals("ss")) o.put("streamSettings", xrayStream(n));
+        if (!test && Store.getB("mux", false) && n.g("flow").isEmpty() && !n.g("net").equals("grpc") && !n.g("net").equals("xhttp"))
             o.put("mux", new JSONObject().put("enabled", true).put("concurrency", 8));
 
         JSONArray rules = new JSONArray();
-        rules.put(new JSONObject().put("type", "field").put("ip", split(String.join(",", PRIVATE))).put("outboundTag", "direct"));
-        if (Store.getB("blockAds", true)) rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", ADS)).put("outboundTag", "block"));
-        if (Store.getB("blockGoogleUpd", false)) rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", GOOGLE_UPD)).put("outboundTag", "block"));
-        if (Store.getB("directIr", true)) rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", IR)).put("outboundTag", "direct"));
-        if (Store.getB("blockQuic", true)) rules.put(new JSONObject().put("type", "field").put("network", "udp").put("port", "443").put("outboundTag", "block"));
+        if (!test) {
+            rules.put(new JSONObject().put("type", "field").put("ip", split(String.join(",", PRIVATE))).put("outboundTag", "direct"));
+            if (Store.getB("blockAds", true)) rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", ADS)).put("outboundTag", "block"));
+            if (Store.getB("blockGoogleUpd", false)) rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", GOOGLE_UPD)).put("outboundTag", "block"));
+            if (Store.getB("directIr", true)) {
+                rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", IR)).put("outboundTag", "direct"));
+                if (geo()) {
+                    rules.put(new JSONObject().put("type", "field").put("domain", arr("geosite:category-ir")).put("outboundTag", "direct"));
+                    rules.put(new JSONObject().put("type", "field").put("ip", arr("geoip:ir")).put("outboundTag", "direct"));
+                }
+            }
+            if (Store.getB("blockQuic", true)) rules.put(new JSONObject().put("type", "field").put("network", "udp").put("port", "443").put("outboundTag", "block"));
+        }
 
+        JSONObject inbound = new JSONObject().put("tag", "socks").put("listen", "127.0.0.1").put("port", port)
+                .put("protocol", "socks").put("settings", new JSONObject().put("udp", true).put("auth", "noauth"));
+        if (!test) inbound.put("sniffing", new JSONObject().put("enabled", true).put("routeOnly", true).put("destOverride", arr("http", "tls")));
+
+        // سیاست سرعت: بافر بزرگ‌تر (قبلاً ۴ کیلوبایت بود و سرعت را خفه می‌کرد) و صبر بیشتر برای شبکه‌های کند
+        JSONObject lvl = new JSONObject().put("handshake", 8).put("connIdle", 120).put("uplinkOnly", 2).put("downlinkOnly", 2).put("bufferSize", 128);
         return new JSONObject()
                 .put("log", new JSONObject().put("loglevel", "warning"))
                 .put("dns", new JSONObject().put("servers", arr("1.1.1.1", "8.8.8.8")).put("queryStrategy", "UseIPv4"))
-                .put("policy", new JSONObject().put("levels", new JSONObject().put("0", new JSONObject()
-                        .put("handshake", 4).put("connIdle", 90).put("uplinkOnly", 1).put("downlinkOnly", 1).put("bufferSize", 4))))
-                .put("inbounds", arr(new JSONObject().put("tag", "socks").put("listen", "127.0.0.1").put("port", port)
-                        .put("protocol", "socks").put("settings", new JSONObject().put("udp", true).put("auth", "noauth"))
-                        .put("sniffing", new JSONObject().put("enabled", true).put("routeOnly", true)
-                                .put("destOverride", arr("http", "tls")))))
-                .put("outbounds", arr(o, frag ? new JSONObject().put("tag", "frag").put("protocol", "freedom")
-                                .put("settings", new JSONObject().put("domainStrategy", "AsIs").put("fragment",
-                                        new JSONObject().put("packets", "tlshello").put("length", "100-200").put("interval", "10-20")))
-                                : new JSONObject().put("tag", "unused").put("protocol", "blackhole"),
+                .put("policy", new JSONObject().put("levels", new JSONObject().put("0", lvl)))
+                .put("inbounds", arr(inbound))
+                .put("outbounds", arr(o,
                         new JSONObject().put("tag", "direct").put("protocol", "freedom").put("settings", new JSONObject().put("domainStrategy", "UseIPv4")),
                         new JSONObject().put("tag", "block").put("protocol", "blackhole")))
                 .put("routing", new JSONObject().put("domainStrategy", "AsIs").put("rules", rules));
@@ -326,7 +381,8 @@ final class Cfg {
     static JSONObject sbTls(Node n) throws Exception {
         JSONObject t = new JSONObject().put("enabled", true).put("server_name", sniOf(n)).put("insecure", truthy(n.g("insecure")));
         if (!n.g("alpn").isEmpty()) t.put("alpn", split(n.g("alpn")));
-        if (!n.proto.equals("hysteria2") && !n.proto.equals("hysteria") && !n.proto.equals("tuic")) {
+        else if (n.proto.equals("tuic") || n.proto.equals("hysteria2") || n.proto.equals("hysteria")) t.put("alpn", arr("h3"));
+        if (!n.udp()) {
             t.put("utls", new JSONObject().put("enabled", true).put("fingerprint", n.g("fp").isEmpty() ? "chrome" : n.g("fp")));
             if (n.g("sec").equals("reality"))
                 t.put("reality", new JSONObject().put("enabled", true).put("public_key", n.g("pbk")).put("short_id", n.g("sid")));
@@ -334,7 +390,7 @@ final class Cfg {
         return t;
     }
 
-    static JSONObject singbox(Node n, int port) throws Exception {
+    static JSONObject singbox(Node n, int port, boolean test) throws Exception {
         JSONObject o = new JSONObject().put("tag", "proxy").put("server", n.a()).put("server_port", n.port);
         switch (n.proto) {
             case "vless": o.put("type", "vless").put("uuid", n.id).put("packet_encoding", "xudp");
@@ -345,23 +401,22 @@ final class Cfg {
             case "hysteria2":
                 o.put("type", "hysteria2").put("password", n.id);
                 if (!n.g("obfs").isEmpty()) o.put("obfs", new JSONObject().put("type", n.g("obfs")).put("password", n.g("obfs-password")));
+                if (!n.g("mport").isEmpty()) o.put("server_ports", split(n.g("mport").replace('-', ':')));
                 break;
             case "hysteria":
-                o.put("type", "hysteria").put("auth_str", n.g("auth").isEmpty() ? n.id : n.g("auth"))
-                        .put("up_mbps", n.g("upmbps").isEmpty() ? 20 : Integer.parseInt(n.g("upmbps")))
-                        .put("down_mbps", n.g("downmbps").isEmpty() ? 100 : Integer.parseInt(n.g("downmbps")));
+                o.put("type", "hysteria").put("auth_str", n.id)
+                        .put("up_mbps", toInt(n.g("upmbps"), 20)).put("down_mbps", toInt(n.g("downmbps"), 100));
                 if (!n.g("obfsParam").isEmpty()) o.put("obfs", n.g("obfsParam"));
                 break;
-            case "tuic": {
-                String[] up = n.id.split(":", 2);
-                o.put("type", "tuic").put("uuid", up[0]).put("password", up.length > 1 ? up[1] : "")
+            case "tuic":
+                o.put("type", "tuic").put("uuid", n.id).put("password", n.g("pw"))
                         .put("congestion_control", n.g("congestion_control").isEmpty() ? "bbr" : n.g("congestion_control"))
                         .put("udp_relay_mode", n.g("udp_relay_mode").isEmpty() ? "native" : n.g("udp_relay_mode"));
                 break;
-            }
+            case "anytls": o.put("type", "anytls").put("password", n.id); break;
             default: throw new Exception("پروتکل پشتیبانی نمی‌شود");
         }
-        if (!n.proto.equals("ss") && (n.g("sec").equals("tls") || n.g("sec").equals("reality") || n.proto.equals("hysteria2") || n.proto.equals("hysteria") || n.proto.equals("tuic"))) o.put("tls", sbTls(n));
+        if (!n.proto.equals("ss") && (n.g("sec").equals("tls") || n.g("sec").equals("reality") || n.udp() || n.proto.equals("anytls"))) o.put("tls", sbTls(n));
         if (n.proto.equals("vless") || n.proto.equals("vmess") || n.proto.equals("trojan")) {
             String net = n.g("net"), path = n.g("path").isEmpty() ? "/" : n.g("path"), host = n.hh();
             if (net.equals("ws")) {
@@ -372,16 +427,18 @@ final class Cfg {
             else if (net.equals("httpupgrade")) o.put("transport", new JSONObject().put("type", "httpupgrade").put("path", path).put("host", host));
             else if (net.equals("h2") || net.equals("http")) o.put("transport", new JSONObject().put("type", "http").put("path", path).put("host", split(host)));
         }
-        if (Store.getB("mux", false) && n.g("flow").isEmpty() && (n.proto.equals("vless") || n.proto.equals("vmess") || n.proto.equals("trojan")))
+        if (!test && Store.getB("mux", false) && n.g("flow").isEmpty() && (n.proto.equals("vless") || n.proto.equals("vmess") || n.proto.equals("trojan")))
             o.put("multiplex", new JSONObject().put("enabled", true).put("protocol", "h2mux").put("max_connections", 4));
 
         JSONArray rules = new JSONArray();
-        rules.put(new JSONObject().put("action", "sniff"));
-        rules.put(new JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"));
-        if (Store.getB("blockAds", true)) rules.put(new JSONObject().put("domain_suffix", plain(ADS)).put("action", "reject"));
-        if (Store.getB("blockGoogleUpd", false)) rules.put(new JSONObject().put("domain_suffix", plain(GOOGLE_UPD)).put("action", "reject"));
-        if (Store.getB("directIr", true)) rules.put(new JSONObject().put("domain_suffix", plain(IR)).put("action", "route").put("outbound", "direct"));
-        if (Store.getB("blockQuic", true)) rules.put(new JSONObject().put("network", "udp").put("port", 443).put("action", "reject"));
+        if (!test) {
+            rules.put(new JSONObject().put("action", "sniff"));
+            rules.put(new JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"));
+            if (Store.getB("blockAds", true)) rules.put(new JSONObject().put("domain_suffix", plain(ADS)).put("action", "reject"));
+            if (Store.getB("blockGoogleUpd", false)) rules.put(new JSONObject().put("domain_suffix", plain(GOOGLE_UPD)).put("action", "reject"));
+            if (Store.getB("directIr", true)) rules.put(new JSONObject().put("domain_suffix", plain(IR)).put("action", "route").put("outbound", "direct"));
+            if (Store.getB("blockQuic", true)) rules.put(new JSONObject().put("network", "udp").put("port", 443).put("action", "reject"));
+        }
 
         return new JSONObject()
                 .put("log", new JSONObject().put("level", "warn"))
