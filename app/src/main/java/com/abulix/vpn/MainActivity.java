@@ -752,10 +752,21 @@ public class MainActivity extends Activity {
         in.addView(t);
 
         LinearLayout l = card();
+        l.addView(tv(componentStatus(), 12, TXT, false), lp(-1, -2, 0, 0, 0, 0, 10));
         l.addView(ghost("نمایش لاگ هسته", v -> showLog()));
         l.addView(tv("ابولیکس v" + ver() + " — هسته‌ها: Xray + sing-box + hev-socks5-tunnel", 11, MUTED, false), lp(-1, -2, 0, 0, 10, 0, 0));
         in.addView(l);
         return scroll(in);
+    }
+
+    private String componentStatus() {
+        String dir = getApplicationInfo().nativeLibraryDir;
+        StringBuilder sb = new StringBuilder("اجزای داخل برنامه (همه داخل APK هستند؛ چیزی نیاز به دانلود ندارد):\n");
+        sb.append(new java.io.File(dir, "libxray.so").exists() ? "✓ Xray" : "✗ Xray").append("\n");
+        sb.append(new java.io.File(dir, "libsingbox.so").exists() ? "✓ sing-box" : "✗ sing-box (اختیاری)").append("\n");
+        try { Class.forName("com.abulix.vpn.TProxyService"); sb.append("✓ tun2socks"); }
+        catch (Throwable e) { sb.append("✗ tun2socks: ").append(e.getMessage()); }
+        return sb.toString();
     }
 
     private void showLog() {

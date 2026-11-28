@@ -17,12 +17,22 @@ cd /tmp/hev
 echo "---- JNI source (for debugging) ----"
 grep -rn "PKGNAME\|CLSNAME\|TProxyService" Android.mk src/hev-jni.c 2>/dev/null | head -20 || true
 
-# نام کلاس JNI باید com.abulix.vpn.TProxyService باشد
-if [ -f src/hev-jni.c ]; then
-  sed -i '1i #undef PKGNAME\n#undef CLSNAME\n#define PKGNAME com/abulix/vpn\n#define CLSNAME TProxyService' src/hev-jni.c
-  sed -i 's#hev/[A-Za-z0-9_]*/TProxyService#com/abulix/vpn/TProxyService#g' src/hev-jni.c
-fi
-sed -i -E 's#-DPKGNAME=[^ )"]*#-DPKGNAME=com/abulix/vpn#; s#-DCLSNAME=[^ )"]*#-DCLSNAME=TProxyService#' Android.mk || true
+# فایل JNI خود hev را با نسخه‌ی خودمان عوض می‌کنیم (بدون JNI_OnLoad، با نام‌گذاری استاندارد)
+JNI="$(find . -name hev-jni.c | head -1)"
+HDR="$(find . -name hev-main.h | head -1)"
+if [ -z "$JNI" ] || [ -z "$HDR" ]; then echo "::error::hev-jni.c or hev-main.h not found"; find . -maxdepth 3 -name '*.c' | head -30; exit 1; fi
+echo "---- hev-main.h API ----"; grep -n "hev_socks5_tunnel" "$HDR" || true
+if grep -q "hev_socks5_tunnel_main_from_file" "$HDR"; then MAINFN=hev_socks5_tunnel_main_from_file
+elif grep -Eq "hev_socks5_tunnel_main[[:space:]]*\(" "$HDR"; then MAINFN=hev_socks5_tunnel_main
+else echo "::error::no hev_socks5_tunnel_main* in header"; exit 1; fi
+REL="$(realpath --relative-to="$(dirname "$JNI")" "$HDR")"
+{
+  echo "#define MAINFN $MAINFN"
+  if grep -q "hev_socks5_tunnel_stats" "$HDR"; then echo "#define HAVE_STATS 1"; fi
+  echo "#include \"$REL\""
+  cat "$ROOT/tools/abulix-jni.c"
+} > "$JNI"
+echo "JNI replaced: $JNI (main=$MAINFN)"
 
 APPMK=()
 if [ -f Application.mk ]; then APPMK=(NDK_APPLICATION_MK="$PWD/Application.mk"); fi
@@ -35,8 +45,8 @@ if [ -z "$BUILT" ]; then echo "::error::libhev-socks5-tunnel.so was not built"; 
 mkdir -p "$ROOT/app/src/main/jniLibs/arm64-v8a"
 cp "$BUILT" "$ROOT/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so"
 LIB="$ROOT/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so"
-if ! grep -aq "com/abulix/vpn/TProxyService" "$LIB"; then
-  echo "::error::JNI class name patch failed. Paste the 'JNI source' lines above to the developer."
+if ! grep -aq "Java_com_abulix_vpn_TProxyService_TProxyStartService" "$LIB"; then
+  echo "::error::JNI symbols missing in libhev-socks5-tunnel.so"
   exit 1
 fi
 echo "hev OK"
