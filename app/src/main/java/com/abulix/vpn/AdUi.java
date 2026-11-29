@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** تبلیغ هنگام قطع اتصال؛ دکمه‌ی «رد کردن» بعد از ۳ ثانیه فعال می‌شود و تبلیغ فقط با زدن همین دکمه بسته می‌شود */
 final class AdUi {
     static final String CHANNEL = "Abulixpanel";
-    static final int SKIP_MS = 3000;
+    static final int LAUNCH_MS = 5000, ACTION_MS = 3000;
 
     /** {عنوان، متن، هشدار} — برای اضافه کردن تبلیغ جدید فقط یک ردیف اینجا اضافه کن */
     static final String[][] ADS = {
@@ -40,13 +40,14 @@ final class AdUi {
     }
 
     /** onDisconnect وقتی اجرا می‌شود که تبلیغ تمام شد یا رد شد */
-    static void show(final MainActivity a, final Runnable onDisconnect) {
+    /** skipMs: بعد از این مدت دکمه‌ی «رد کردن» فعال می‌شود؛ تبلیغ فقط با زدن همان بسته می‌شود. onDisconnect می‌تواند null باشد */
+    static void show(final MainActivity a, final int skipMs, final Runnable onDisconnect) {
         final AtomicBoolean done = new AtomicBoolean(false);
         final Dialog d;
         try {
             d = new Dialog(a);
             d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        } catch (Throwable t) { onDisconnect.run(); return; }
+        } catch (Throwable t) { if (onDisconnect != null) onDisconnect.run(); return; }
         final String[] ad = ADS[new Random().nextInt(ADS.length)];
 
         LinearLayout box = new LinearLayout(a);
@@ -73,7 +74,7 @@ final class AdUi {
             if (!done.compareAndSet(false, true)) return;
             try { d.dismiss(); } catch (Throwable ignored) { }
             openChannel(a);
-            a.toast("اتصال فعال می‌ماند تا تلگرام بدون مشکل باز شود؛ بعداً دوباره قطع کن");
+            a.toast("تلگرام باز شد (در ایران برای تلگرام فیلترشکن لازم است)");
         });
         final TextView skip = a.ghost("رد کردن (3)", null);
         skip.setAlpha(0.45f);
@@ -94,9 +95,9 @@ final class AdUi {
         final Runnable finish = () -> {
             if (!done.compareAndSet(false, true)) return;
             try { d.dismiss(); } catch (Throwable ignored) { }
-            onDisconnect.run();
+            if (onDisconnect != null) onDisconnect.run();
         };
-        skip.setOnClickListener(v -> { if (System.currentTimeMillis() - t0 >= SKIP_MS) finish.run(); });
+        skip.setOnClickListener(v -> { if (System.currentTimeMillis() - t0 >= skipMs) finish.run(); });
         d.setOnKeyListener((dd, key, ev) -> {
             return key == KeyEvent.KEYCODE_BACK;   // دکمه‌ی برگشت کاری نمی‌کند؛ کاربر باید خودش «رد کردن» را بزند
         });
@@ -104,12 +105,14 @@ final class AdUi {
             @Override public void run() {
                 if (done.get()) return;
                 long e = System.currentTimeMillis() - t0;
-                bar.set(Math.min(1f, e / (float) SKIP_MS));
-                if (e >= SKIP_MS) { skip.setText("رد کردن ⏭"); skip.setAlpha(1f); return; }   // از اینجا به بعد منتظر دکمه می‌مانیم
-                skip.setText("رد کردن (" + (int) Math.ceil((SKIP_MS - e) / 1000.0) + ")");
+                bar.set(Math.min(1f, e / (float) skipMs));
+                if (e >= skipMs) { skip.setText("رد کردن ⏭"); skip.setAlpha(1f); return; }   // از اینجا به بعد منتظر دکمه می‌مانیم
+                skip.setText("رد کردن (" + (int) Math.ceil((skipMs - e) / 1000.0) + ")");
                 h.postDelayed(this, 100);
             }
         });
+        box.setScaleX(0.86f); box.setScaleY(0.86f); box.setAlpha(0f);
+        box.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(320).setInterpolator(new android.view.animation.OvershootInterpolator(1.6f)).start();
         try { d.show(); } catch (Throwable t) { finish.run(); }
     }
 }

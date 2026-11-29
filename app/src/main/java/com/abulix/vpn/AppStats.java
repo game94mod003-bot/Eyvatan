@@ -58,8 +58,55 @@ final class AppStats {
         }
     }
 
-    /** مجموع بایت‌های هر UID (دریافت، ارسال)؛ null اگر مجوز نباشد */
+    // ---------- روش اول: بدون هیچ مجوزی (TrafficStats) ----------
+    private static volatile boolean trafficOk = false;
+    private static volatile Set<Integer> uidCache = null;
+
+    private static Set<Integer> uids(Context c) {
+        Set<Integer> u = uidCache;
+        if (u != null) return u;
+        u = new HashSet<>();
+        try {
+            PackageManager pm = c.getPackageManager();
+            Intent mi = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(mi, 0)) u.add(ri.activityInfo.applicationInfo.uid);
+        } catch (Throwable ignored) { }
+        uidCache = u;
+        return u;
+    }
+
+    private static Map<Integer, long[]> readTraffic(Context c) {
+        try {
+            Map<Integer, long[]> m = new HashMap<>();
+            long sum = 0;
+            for (int uid : uids(c)) {
+                long rx = android.net.TrafficStats.getUidRxBytes(uid), tx = android.net.TrafficStats.getUidTxBytes(uid);
+                if (rx == android.net.TrafficStats.UNSUPPORTED || tx == android.net.TrafficStats.UNSUPPORTED) continue;
+                m.put(uid, new long[]{rx, tx});
+                sum += rx + tx;
+            }
+            if (m.isEmpty() || sum <= 0) return null;   // این گوشی آمار برنامه‌های دیگر را نمی‌دهد
+            trafficOk = true;
+            return m;
+        } catch (Throwable t) { return null; }
+    }
+
+    /** آیا آمار هر برنامه در دسترس است؟ (بدون مجوز، یا با مجوز «دسترسی به آمار مصرف») */
+    static boolean available(Context c) {
+        if (trafficOk) return true;
+        if (readTraffic(c) != null) return true;
+        return granted(c);
+    }
+
+    /** مجموع بایت‌های هر UID (دریافت، ارسال)؛ null اگر آمار در دسترس نباشد */
     private static Map<Integer, long[]> read(Context c) {
+        Map<Integer, long[]> t = readTraffic(c);
+        if (t != null) return t;
+        if (!granted(c)) return null;
+        return readNetStats(c);
+    }
+
+    private static Map<Integer, long[]> readNetStats(Context c) {
         try {
             NetworkStatsManager nsm = (NetworkStatsManager) c.getSystemService(Context.NETWORK_STATS_SERVICE);
             if (nsm == null) return null;
@@ -96,7 +143,7 @@ final class AppStats {
             startMs = System.currentTimeMillis();
             lastAct.clear();
             rows = new ArrayList<>();
-            Map<Integer, long[]> m = granted(c) ? read(c) : null;
+            Map<Integer, long[]> m = available(c) ? read(c) : null;
             baseOk = m != null;
             base = m == null ? new HashMap<Integer, long[]>() : m;
             prev = copy(base);

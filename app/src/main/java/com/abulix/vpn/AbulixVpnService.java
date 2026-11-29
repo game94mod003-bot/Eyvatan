@@ -117,12 +117,13 @@ public class AbulixVpnService extends VpnService {
         } catch (Throwable ignored) { }
     }
 
-    /** هسته را اجرا می‌کند؛ اگر به‌خاطر فایل geo بالا نیامد یک بار بدون آن تلاش می‌کند */
+    /** هسته را اجرا می‌کند؛ اگر بالا نیامد: یک بار بدون فایل geo، بعد با هسته‌ی دیگر (ترکیبی) */
     private Cfg.Built launchCore(Cfg.Node n) throws Exception {
         String dir = getApplicationInfo().nativeLibraryDir;
-        for (int attempt = 0; ; attempt++) {
+        boolean alt = false, geoRetried = false;
+        while (true) {
             boolean geoUsed = Cfg.geo();
-            Cfg.Built b = Cfg.build(dir, n);
+            Cfg.Built b = Cfg.build(dir, n, Cfg.SOCKS, false, alt);
             log("core=" + b.core + " server=" + n.host + ":" + n.port + " proto=" + n.proto + (geoUsed ? " geo=on" : ""));
 
             File cfg = new File(getFilesDir(), "core.json");
@@ -152,9 +153,15 @@ public class AbulixVpnService extends VpnService {
             if (fail == null) fail = "هسته راه نیفتاد: " + lastLog();
             try { p.destroy(); } catch (Exception ignored) { }
             proc = null;
-            if (attempt == 0 && geoUsed && b.core.equals("xray")) {
-                Cfg.noGeo = true;
+            if (!geoRetried && geoUsed && b.core.equals("xray")) {
+                Cfg.noGeo = true; geoRetried = true;
                 log("خطا با فایل geo؛ تلاش دوباره بدون آن");
+                Thread.sleep(300);
+                continue;
+            }
+            if (!alt && Cfg.hasAlt(n, dir)) {
+                alt = true;
+                log("تلاش دوباره با هسته‌ی دیگر (ترکیبی)");
                 Thread.sleep(300);
                 continue;
             }
@@ -168,14 +175,14 @@ public class AbulixVpnService extends VpnService {
         Set<String> ex = AppStats.excluded();                       // مسدود (این اتصال) + مستقیم (دائمی)
         List<String> sel = new ArrayList<>();
         for (String s : Store.getS("apps", "").split("\n")) if (!s.isEmpty()) sel.add(s);
-        boolean per = Store.getB("perApp", false) && !sel.isEmpty();
+        boolean per = Store.getB("perApp", false);   // حالت «فقط انتخابی»: هر برنامه‌ی دیگر اصلاً تونل نمی‌شود
         if (per) {
             int cnt = 0;
             for (String s : sel) {
                 if (ex.contains(s)) continue;
                 try { bd.addAllowedApplication(s); cnt++; } catch (Exception ignored) { }
             }
-            if (cnt == 0) {   // همه‌ی انتخاب‌شده‌ها مستقیم/مسدود شده‌اند: هیچ برنامه‌ای تونل نشود
+            if (cnt == 0) {   // چیزی انتخاب نشده (یا همه مستقیم/مسدودند): هیچ برنامه‌ای تونل نشود
                 try { bd.addAllowedApplication("com.android.shell"); } catch (Exception e1) { try { bd.addAllowedApplication("android"); } catch (Exception ignored) { } }
             }
         } else {
@@ -218,6 +225,10 @@ public class AbulixVpnService extends VpnService {
             foreground("متصل به " + n.name);
             final Context ctx = getApplicationContext();
             new Thread(() -> AppStats.begin(ctx), "abulix-stats-begin").start();
+            if (Store.getB("share", false)) {
+                String e2 = ShareProxy.start(ctx, Store.getI("sharePort", 8888), Store.getB("shareAuth", false) ? Store.getS("shareUser", "abulix") : "", Store.getB("shareAuth", false) ? Store.getS("sharePass", "") : "");
+                if (e2 != null) log("پروکسی اشتراکی: " + e2);
+            }
             ticker(myGen);
         } catch (Throwable e) {
             String m = e.getMessage() == null ? e.toString() : e.getMessage();
@@ -257,7 +268,8 @@ public class AbulixVpnService extends VpnService {
         if (!day.equals(Store.getS("day", ""))) { Store.putS("day", day); Store.putL("dayUp", 0); Store.putL("dayDn", 0); }
         PowerManager pm = null;
         try { pm = (PowerManager) getSystemService(POWER_SERVICE); } catch (Throwable ignored) { }
-        long lastT = SystemClock.elapsedRealtime(), lastFlush = lastT;
+        long lastT = SystemClock.elapsedRealtime(), lastFlush = lastT, lastBusy = lastT;
+        final int idleMin = Store.getI("idleMin", 0);
         while (state == 2 && !stopping && gen == myGen) {
             boolean on = true;
             try { on = pm == null || pm.isInteractive(); } catch (Throwable ignored) { }
@@ -275,6 +287,15 @@ public class AbulixVpnService extends VpnService {
             lu = u; ld = d;
             upSp = du * 1000 / dt; dnSp = dd * 1000 / dt;
             sUp += du; sDn += dd; accU += du; accD += dd;
+            if (du + dd > 4096 || ShareProxy.active.get() > 0) lastBusy = now;
+            if (idleMin > 0 && !on && now - lastBusy > idleMin * 60_000L) {   // صفحه خاموش و بی‌مصرف: قطع شود تا باتری نسوزد
+                log("قطع خودکار به‌خاطر بی‌مصرفی");
+                flushTotals(accU, accD);
+                stopAll(false);
+                stopForeground(true);
+                stopSelf();
+                return;
+            }
             if (on) {
                 System.arraycopy(hUp, 1, hUp, 0, 59); System.arraycopy(hDn, 1, hDn, 0, 59);
                 hUp[59] = upSp; hDn[59] = dnSp;
@@ -298,6 +319,7 @@ public class AbulixVpnService extends VpnService {
             if (proc != null) { proc.destroy(); proc = null; }
             upSp = 0; dnSp = 0;
             AppStats.blocked.clear();   // «مسدود» فقط تا پایان همین اتصال است
+            try { ShareProxy.stop(); } catch (Throwable ignored) { }
             AppStats.reset();
             if (!fromError) state = 0;
         }

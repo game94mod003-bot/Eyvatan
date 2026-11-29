@@ -302,6 +302,33 @@ final class Net {
 
     static long ping() { return best(socks(), 6000); }
 
+    /**
+     * «پینگ» واقعی از داخل کانفیگ: یک رفت‌وبرگشت HTTP ساده (بدون TLS مقصد) از مسیر تونل.
+     * از لحظه‌ی ارسال درخواست تا اولین بایت پاسخ؛ میانه‌ی ۳ نمونه. -1 = ناموفق (نمونه‌ی اول شکست بخورد زود برمی‌گردد)
+     */
+    static long tunnelPing(Proxy px, int to) {
+        long[] v = new long[3]; int n = 0;
+        for (int i = 0; i < 3; i++) {
+            Socket s = null;
+            try {
+                s = new Socket(px);
+                s.connect(InetSocketAddress.createUnresolved("cp.cloudflare.com", 80), to);
+                s.setSoTimeout(to);
+                s.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: cp.cloudflare.com\r\nConnection: close\r\nUser-Agent: curl/8\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                s.getOutputStream().flush();
+                long t = SystemClock.elapsedRealtime();
+                int b = s.getInputStream().read();
+                if (b >= 0) v[n++] = SystemClock.elapsedRealtime() - t;
+                else if (i == 0) return -1;
+            } catch (Exception e) {
+                if (i == 0) return -1;
+            } finally { if (s != null) { try { s.close(); } catch (Exception ignored) { } } }
+        }
+        if (n == 0) return -1;
+        java.util.Arrays.sort(v, 0, n);
+        return v[n / 2];
+    }
+
     private static final Map<String, String> DNS_CACHE = new ConcurrentHashMap<>();
 
     /** پینگ TCP تا خود سرور (بدون پروکسی). -1 = ناموفق */

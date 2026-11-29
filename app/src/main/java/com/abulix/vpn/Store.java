@@ -18,6 +18,13 @@ final class Store {
     static void putI(String k, int v) { p.edit().putInt(k, v).apply(); }
     static long getL(String k, long d) { return p.getLong(k, d); }
     static void putL(String k, long v) { p.edit().putLong(k, v).apply(); }
+    /** بازنشانی تنظیمات (اشتراک‌ها، کانفیگ‌ها و آمار مصرف دست نمی‌خورند) */
+    static void resetSettings() {
+        java.util.Set<String> keep = new java.util.HashSet<>(java.util.Arrays.asList("subs", "cfgs", "sel", "apps", "directApps", "totUp", "totDn", "dayUp", "dayDn", "day"));
+        SharedPreferences.Editor e = p.edit();
+        for (String k : new java.util.ArrayList<>(p.getAll().keySet())) if (!keep.contains(k)) e.remove(k);
+        e.apply();
+    }
     static JSONArray getA(String k) {
         try { return new JSONArray(p.getString(k, "[]")); } catch (Exception e) { return new JSONArray(); }
     }

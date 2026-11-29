@@ -6,50 +6,70 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Real Delay: برای هر کانفیگ یک هسته‌ی موقت بالا می‌آورد و از داخلش درخواست واقعی می‌زند (مثل v2rayN) */
+/** تست هر کانفیگ: یک هسته‌ی موقت بالا می‌آورد؛ «پینگ» و «ریل دیلی» را از داخل همان کانفیگ می‌گیرد */
 final class Tester {
+    /** دلیل شکست هر کانفیگ (برای نمایش به کاربر) */
+    static final Map<String, String> ERR = new ConcurrentHashMap<>();
+
     static boolean portOpen(int port) {
         try (Socket s = new Socket()) { s.connect(new InetSocketAddress("127.0.0.1", port), 200); return true; }
         catch (Exception e) { return false; }
     }
 
-    /** میلی‌ثانیه، یا -1 اگر کار نکرد */
-    static long real(Context ctx, String link, int port) {
-        Process p = null;
-        File f = new File(ctx.getFilesDir(), "t" + port + ".json");
-        try {
-            Cfg.Node n = Cfg.parse(link);
-            if (n == null) return -1;
-            n.addr = Net.resolve(n.host);
-            String dir = ctx.getApplicationInfo().nativeLibraryDir;
-            Cfg.Built b = Cfg.build(dir, n, port, true);
-            try (FileOutputStream o = new FileOutputStream(f)) { o.write(b.json.getBytes("UTF-8")); }
-            String lib = dir + "/" + b.lib;
-            ProcessBuilder pb = b.core.equals("sing-box")
-                    ? new ProcessBuilder(lib, "run", "-c", f.getPath(), "-D", ctx.getFilesDir().getPath())
-                    : new ProcessBuilder(lib, "run", "-c", f.getPath());
-            pb.environment().put("XRAY_LOCATION_ASSET", ctx.getFilesDir().getPath());
-            pb.redirectErrorStream(true);
-            p = pb.start();
-            final Process pp = p;
-            new Thread(() -> {
-                try (InputStream in = pp.getInputStream()) { byte[] buf = new byte[1024]; while (in.read(buf) > 0) { } }
-                catch (Exception ignored) { }
-            }).start();
-            boolean up = false;
-            for (int i = 0; i < 40; i++) {
-                Thread.sleep(100);
-                if (portOpen(port)) { up = true; break; }
-                try { p.exitValue(); return -1; } catch (IllegalThreadStateException ignored) { }
+    /** {پینگ، ریل دیلی} به میلی‌ثانیه؛ -1 = ناموفق */
+    static long[] measure(Context ctx, String link, int port) {
+        ERR.remove(link);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Process p = null;
+            File f = new File(ctx.getFilesDir(), "t" + port + ".json");
+            try {
+                Cfg.Node n = Cfg.parse(link);
+                if (n == null) { ERR.put(link, "لینک نامعتبر"); return new long[]{-1, -1}; }
+                n.addr = Net.resolve(n.host);
+                String dir = ctx.getApplicationInfo().nativeLibraryDir;
+                if (attempt == 1 && !Cfg.hasAlt(n, dir)) break;
+                Cfg.Built b = Cfg.build(dir, n, port, true, attempt == 1);
+                try (FileOutputStream o = new FileOutputStream(f)) { o.write(b.json.getBytes("UTF-8")); }
+                String lib = dir + "/" + b.lib;
+                ProcessBuilder pb = b.core.equals("sing-box")
+                        ? new ProcessBuilder(lib, "run", "-c", f.getPath(), "-D", ctx.getFilesDir().getPath())
+                        : new ProcessBuilder(lib, "run", "-c", f.getPath());
+                pb.environment().put("XRAY_LOCATION_ASSET", ctx.getFilesDir().getPath());
+                pb.redirectErrorStream(true);
+                p = pb.start();
+                final Process pp = p;
+                new Thread(() -> {
+                    try (InputStream in = pp.getInputStream()) { byte[] buf = new byte[1024]; while (in.read(buf) > 0) { } }
+                    catch (Exception ignored) { }
+                }).start();
+                boolean up = false;
+                for (int i = 0; i < 40; i++) {
+                    Thread.sleep(100);
+                    if (portOpen(port)) { up = true; break; }
+                    try { p.exitValue(); break; } catch (IllegalThreadStateException ignored) { }
+                }
+                if (!up) { ERR.put(link, "هسته بالا نیامد (" + b.core + ")"); continue; }   // یک بار با هسته‌ی دیگر
+                long ping = Net.tunnelPing(Net.socks(port), 5000);
+                long real;
+                if (ping < 0) {                                  // احتمالاً مرده؛ فقط یک تلاش سریع
+                    real = Net.delay(Net.TEST_URLS[0], Net.socks(port), 5000);
+                    if (real < 0) { ERR.put(link, "اینترنت از این کانفیگ رد نمی‌شود"); return new long[]{-1, -1}; }
+                } else real = Net.best(Net.socks(port), 6000);
+                if (real < 0) ERR.put(link, "ریل دیلی ناموفق");
+                return new long[]{ping, real};
+            } catch (Throwable t) {
+                ERR.put(link, Net.why(t instanceof Exception ? (Exception) t : new Exception(String.valueOf(t))));
+                return new long[]{-1, -1};
+            } finally {
+                if (p != null) p.destroy();
+                f.delete();
             }
-            if (!up) return -1;
-            return Net.best(Net.socks(port), 7000);
-        } catch (Throwable t) {
-            return -1;
-        } finally {
-            if (p != null) p.destroy();
-            f.delete();
         }
+        return new long[]{-1, -1};
     }
+
+    static long real(Context ctx, String link, int port) { return measure(ctx, link, port)[1]; }
 }

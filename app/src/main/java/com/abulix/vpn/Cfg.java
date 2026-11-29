@@ -156,6 +156,20 @@ final class Cfg {
                 return n.host.isEmpty() ? null : n;
             }
 
+            if (sch.equals("socks") || sch.equals("socks5")) {
+                n.proto = "socks";
+                String ui = "", hp = rest;
+                int a0 = rest.lastIndexOf('@');
+                if (a0 >= 0) {
+                    ui = rest.substring(0, a0); hp = rest.substring(a0 + 1);
+                    if (!ui.contains(":")) { try { ui = b64(dec(ui)); } catch (Exception e) { ui = dec(ui); } } else ui = dec(ui);
+                }
+                int c0 = ui.indexOf(':');
+                if (c0 >= 0) { n.id = ui.substring(0, c0); n.q.put("pw", ui.substring(c0 + 1)); } else n.id = ui;
+                hostPort(n, hp);
+                norm(n);
+                return n.host.isEmpty() ? null : n;
+            }
             int at = rest.lastIndexOf('@');
             if (at < 0) return null;
             String user = dec(rest.substring(0, at));
@@ -185,7 +199,8 @@ final class Cfg {
         String l = line.toLowerCase(Locale.ROOT);
         return l.startsWith("vless://") || l.startsWith("vmess://") || l.startsWith("trojan://")
                 || l.startsWith("ss://") || l.startsWith("hysteria2://") || l.startsWith("hy2://")
-                || l.startsWith("hysteria://") || l.startsWith("tuic://") || l.startsWith("anytls://");
+                || l.startsWith("hysteria://") || l.startsWith("tuic://") || l.startsWith("anytls://")
+                || l.startsWith("socks://") || l.startsWith("socks5://");
     }
 
     /** کلید یکتا برای حذف کانفیگ‌های تکراری */
@@ -209,6 +224,26 @@ final class Cfg {
     static int toInt(String s, int d) { try { return Integer.parseInt(s.trim()); } catch (Exception e) { return d; } }
 
     // ---------- rule lists ----------
+    static boolean saver() { return Store.getB("dataSaver", false); }
+    static String[] words(String s) { return s.trim().split("\\s+"); }
+
+    /** تبلیغات: درجا بسته می‌شوند (blackhole) */
+    static final String ADS_W = "doubleclick.net googlesyndication.com googleadservices.com adservice.google.com pagead2.googlesyndication.com tpc.googlesyndication.com "
+            + "ads.youtube.com adnxs.com adcolony.com unityads.unity3d.com applovin.com applvn.com mopub.com chartboost.com vungle.com ads.tiktok.com supersonicads.com "
+            + "inmobi.com startapp.com ironsrc.com ironsource.com outbrain.com taboola.com criteo.com criteo.net rubiconproject.com pubmatic.com openx.net adsrvr.org "
+            + "advertising.com smaato.net tapjoy.com fyber.com digitalturbine.com liftoff.io moloco.com bidswitch.net casalemedia.com yieldmo.com 33across.com adform.net "
+            + "adroll.com zedo.com revcontent.com mgid.com popads.net propellerads.com exoclick.com trafficjunky.com juicyads.com clickadu.com hilltopads.net adsterra.com "
+            + "ad.xiaomi.com api.ad.xiaomi.com sdkconfig.ad.xiaomi.com adx.ads.oppomobile.com samsungads.com yektanet.com tapsell.ir adivery.com mediaad.org adad.ir "
+            + "tapligh.com clickyab.com sabavision.com adro.co pushe.co monetag.com";
+    /** ردیاب‌ها و آمارگیرها */
+    static final String TRACK_W = "google-analytics.com analytics.google.com googletagmanager.com googletagservices.com app-measurement.com stats.g.doubleclick.net "
+            + "crashlytics.com firebase-settings.crashlytics.com bat.bing.com clarity.ms scorecardresearch.com quantserve.com hotjar.com hotjar.io amplitude.com mixpanel.com "
+            + "segment.io segment.com flurry.com data.flurry.com adjust.com adjust.io appsflyer.com kochava.com singular.net tenjin.io mparticle.com branch.io umeng.com "
+            + "sentry.io bugsnag.com newrelic.com nr-data.net tracking.miui.com data.mistat.xiaomi.com metrics.data.hicloud.com mc.yandex.ru appmetrica.yandex.com "
+            + "vortex.data.microsoft.com telemetry.microsoft.com analytics.tiktok.com log.byteoversea.com mon.snssdk.com an.facebook.com pixel.facebook.com";
+    /** آپدیت‌ها و دانلودهای سنگین پس‌زمینه (فقط در حالت صرفه‌جویی یا اگر روشن کنی) */
+    static final String UPD_W = "dl.google.com gvt1.com gvt2.com play-fe.googleapis.com ota.googlezip.net fota-cloud-dn.ospserver.net update.googleapis.com "
+            + "windowsupdate.com delivery.mp.microsoft.com swcdn.apple.com mesu.apple.com";
     static final String[] ADS = {"doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
             "ads.youtube.com", "adnxs.com", "adcolony.com", "unityads.unity3d.com", "applovin.com", "mopub.com",
             "chartboost.com", "vungle.com", "ads.tiktok.com", "analytics.google.com", "app-measurement.com",
@@ -229,20 +264,31 @@ final class Cfg {
     }
 
     // ---------- core selection & build ----------
-    static Built build(String nativeDir, Node n) throws Exception { return build(nativeDir, n, SOCKS, false); }
+    /** هسته‌ی ترکیبی: برنامه خودش بهترین هسته را انتخاب می‌کند (Xray برای VLESS/VMess/Trojan/SS/Reality/xhttp، sing-box برای Hysteria/TUIC/AnyTLS) */
+    static boolean canSing(Node n) {
+        String net = n.g("net");
+        return !net.equals("xhttp") && !net.equals("splithttp") && !net.equals("kcp") && !net.equals("mkcp");
+    }
+    /** آیا هسته‌ی دیگری هم می‌تواند این کانفیگ را اجرا کند (برای تلاش دوباره اگر هسته‌ی اول بالا نیامد)؟ */
+    static boolean hasAlt(Node n, String nativeDir) {
+        return !n.singOnly() && canSing(n) && new File(nativeDir, "libsingbox.so").exists();
+    }
 
-    static Built build(String nativeDir, Node n, int port, boolean test) throws Exception {
-        String pref = Store.getS("core", "auto");
-        boolean sing;
+    static Built build(String nativeDir, Node n) throws Exception { return build(nativeDir, n, SOCKS, false, false); }
+    static Built build(String nativeDir, Node n, int port, boolean test) throws Exception { return build(nativeDir, n, port, test, false); }
+
+    static Built build(String nativeDir, Node n, int port, boolean test, boolean alt) throws Exception {
         boolean xhttp = n.g("net").equals("xhttp") || n.g("net").equals("splithttp");
-        if (n.singOnly()) sing = true;
-        else if (xhttp) sing = false;
-        else sing = pref.equals("singbox");
+        boolean sing = n.singOnly();
+        if (alt) {
+            if (n.singOnly() || !canSing(n)) throw new Exception("هسته‌ی جایگزین ندارد");
+            sing = true;
+        }
         String have = java.util.Arrays.toString(new File(nativeDir).list());
         File sb = new File(nativeDir, "libsingbox.so");
         File xr = new File(nativeDir, "libxray.so");
         if (sing && !sb.exists()) { if (n.singOnly()) throw new Exception("این نوع کانفیگ (" + n.proto + ") به هسته sing-box نیاز دارد و در این نسخه موجود نیست"); sing = false; }
-        if (!sing && !xr.exists()) { if (sb.exists() && !xhttp) sing = true; else throw new Exception("هسته Xray در برنامه نیست. فایل‌های موجود: " + have); }
+        if (!sing && !xr.exists()) { if (sb.exists() && !xhttp && canSing(n)) sing = true; else throw new Exception("هسته Xray در برنامه نیست. فایل‌های موجود: " + have); }
         Built b = new Built();
         b.core = sing ? "sing-box" : "xray";
         b.lib = sing ? "libsingbox.so" : "libxray.so";
@@ -336,17 +382,29 @@ final class Cfg {
                 o.put("protocol", "shadowsocks").put("settings", new JSONObject().put("servers", arr(new JSONObject()
                         .put("address", n.a()).put("port", n.port).put("method", n.method).put("password", n.id))));
                 break;
+            case "socks": {
+                JSONObject sv = new JSONObject().put("address", n.a()).put("port", n.port);
+                if (!n.id.isEmpty()) sv.put("users", arr(new JSONObject().put("user", n.id).put("pass", n.g("pw"))));
+                o.put("protocol", "socks").put("settings", new JSONObject().put("servers", arr(sv)));
+                break;
+            }
             default: throw new Exception("پروتکل " + n.proto + " با Xray پشتیبانی نمی‌شود");
         }
-        if (!n.proto.equals("ss")) o.put("streamSettings", xrayStream(n));
-        if (!test && Store.getB("mux", false) && n.g("flow").isEmpty() && !n.g("net").equals("grpc") && !n.g("net").equals("xhttp"))
+        if (!n.proto.equals("ss") && !n.proto.equals("socks")) o.put("streamSettings", xrayStream(n));
+        if (!test && (Store.getB("mux", false) || saver()) && n.g("flow").isEmpty() && !n.g("net").equals("grpc") && !n.g("net").equals("xhttp") && !n.proto.equals("socks"))
             o.put("mux", new JSONObject().put("enabled", true).put("concurrency", 8));
 
         JSONArray rules = new JSONArray();
         if (!test) {
             rules.put(new JSONObject().put("type", "field").put("ip", split(String.join(",", PRIVATE))).put("outboundTag", "direct"));
-            if (Store.getB("blockAds", true)) rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", ADS)).put("outboundTag", "block"));
-            if (Store.getB("blockGoogleUpd", false)) rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", GOOGLE_UPD)).put("outboundTag", "block"));
+            if (Store.getB("blockAds", true)) {
+                rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", words(ADS_W))).put("outboundTag", "block"));
+                if (geo()) rules.put(new JSONObject().put("type", "field").put("domain", arr("geosite:category-ads-all")).put("outboundTag", "block"));
+            }
+            if (Store.getB("blockTrackers", true))
+                rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", words(TRACK_W))).put("outboundTag", "block"));
+            if (saver() || Store.getB("blockUpdates", false))
+                rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", words(UPD_W))).put("outboundTag", "block"));
             if (Store.getB("directIr", true)) {
                 rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", IR)).put("outboundTag", "direct"));
                 if (geo()) {
@@ -414,6 +472,10 @@ final class Cfg {
                         .put("udp_relay_mode", n.g("udp_relay_mode").isEmpty() ? "native" : n.g("udp_relay_mode"));
                 break;
             case "anytls": o.put("type", "anytls").put("password", n.id); break;
+            case "socks":
+                o.put("type", "socks").put("version", "5");
+                if (!n.id.isEmpty()) o.put("username", n.id).put("password", n.g("pw"));
+                break;
             default: throw new Exception("پروتکل پشتیبانی نمی‌شود");
         }
         if (!n.proto.equals("ss") && (n.g("sec").equals("tls") || n.g("sec").equals("reality") || n.udp() || n.proto.equals("anytls"))) o.put("tls", sbTls(n));
@@ -427,15 +489,16 @@ final class Cfg {
             else if (net.equals("httpupgrade")) o.put("transport", new JSONObject().put("type", "httpupgrade").put("path", path).put("host", host));
             else if (net.equals("h2") || net.equals("http")) o.put("transport", new JSONObject().put("type", "http").put("path", path).put("host", split(host)));
         }
-        if (!test && Store.getB("mux", false) && n.g("flow").isEmpty() && (n.proto.equals("vless") || n.proto.equals("vmess") || n.proto.equals("trojan")))
+        if (!test && (Store.getB("mux", false) || saver()) && n.g("flow").isEmpty() && (n.proto.equals("vless") || n.proto.equals("vmess") || n.proto.equals("trojan")))
             o.put("multiplex", new JSONObject().put("enabled", true).put("protocol", "h2mux").put("max_connections", 4));
 
         JSONArray rules = new JSONArray();
         if (!test) {
             rules.put(new JSONObject().put("action", "sniff"));
             rules.put(new JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"));
-            if (Store.getB("blockAds", true)) rules.put(new JSONObject().put("domain_suffix", plain(ADS)).put("action", "reject"));
-            if (Store.getB("blockGoogleUpd", false)) rules.put(new JSONObject().put("domain_suffix", plain(GOOGLE_UPD)).put("action", "reject"));
+            if (Store.getB("blockAds", true)) rules.put(new JSONObject().put("domain_suffix", plain(words(ADS_W))).put("action", "reject"));
+            if (Store.getB("blockTrackers", true)) rules.put(new JSONObject().put("domain_suffix", plain(words(TRACK_W))).put("action", "reject"));
+            if (saver() || Store.getB("blockUpdates", false)) rules.put(new JSONObject().put("domain_suffix", plain(words(UPD_W))).put("action", "reject"));
             if (Store.getB("directIr", true)) rules.put(new JSONObject().put("domain_suffix", plain(IR)).put("action", "route").put("outbound", "direct"));
             if (Store.getB("blockQuic", true)) rules.put(new JSONObject().put("network", "udp").put("port", 443).put("action", "reject"));
         }

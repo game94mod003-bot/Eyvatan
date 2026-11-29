@@ -183,6 +183,10 @@ final class Subs {
                 out.add(mk("tuic", p.id + ":" + p.pw, p, q));
                 break;
             }
+            case "socks": {
+                out.add(mk("socks5", p.id.isEmpty() ? "" : p.pw.isEmpty() ? p.id : p.id + ":" + p.pw, p, q));
+                break;
+            }
             case "anytls": {
                 put(q, "sni", p.sni); put(q, "fp", p.fp); put(q, "alpn", p.alpn);
                 if (Cfg.truthy(p.insecure)) q.put("insecure", "1");
@@ -460,6 +464,7 @@ final class Subs {
                 case "hysteria": p.proto = "hysteria"; p.pw = !str(m, "auth-str").isEmpty() ? str(m, "auth-str") : str(m, "auth_str"); p.up = str(m, "up").replaceAll("[^0-9]", ""); p.down = str(m, "down").replaceAll("[^0-9]", ""); p.obfsPw = str(m, "obfs"); tls = true; break;
                 case "tuic": p.proto = "tuic"; p.id = str(m, "uuid"); p.pw = str(m, "password"); p.cc = str(m, "congestion-controller"); p.udpRelay = str(m, "udp-relay-mode"); tls = true; break;
                 case "anytls": p.proto = "anytls"; p.pw = str(m, "password"); tls = true; break;
+                case "socks5": p.proto = "socks"; p.id = str(m, "username"); p.pw = str(m, "password"); break;
                 default: out.skip(type); return;
             }
             Map<String, Object> ro = sub(m, "reality-opts");

@@ -5,15 +5,24 @@ import android.graphics.*;
 import android.view.View;
 
 final class Th {
-    static final String[] NAMES = {"نئون", "ارغوانی", "جنگل", "آتش", "طلایی", "رنگارنگ"};
+    static final String[] NAMES = {"نئون", "ارغوانی", "جنگل", "آتش", "طلایی", "رنگارنگ", "اقیانوس", "صورتی", "یخی", "کهکشان", "لیمویی", "آمولد", "سرخ", "مرجانی", "نعنایی"};
     static final int[][] C = { // bg1, bg2, accent1, accent2
             {0xFF0B1020, 0xFF151B3A, 0xFF00E5FF, 0xFF7C4DFF},
             {0xFF140A24, 0xFF2A0F3D, 0xFFFF4DFF, 0xFF7C4DFF},
             {0xFF06140F, 0xFF0E2A1F, 0xFF00E676, 0xFF00B8D4},
             {0xFF1A0A08, 0xFF33140D, 0xFFFF9100, 0xFFFF1744},
             {0xFF121008, 0xFF2A2410, 0xFFFFD54F, 0xFFFF8F00},
-            {0xFF0C0C14, 0xFF1A1030, 0xFF00E5FF, 0xFFFF4DFF}};
-    static int id() { return Math.max(0, Math.min(5, Store.getI("theme", 0))); }
+            {0xFF0C0C14, 0xFF1A1030, 0xFF00E5FF, 0xFFFF4DFF},
+            {0xFF04121C, 0xFF0A2638, 0xFF29B6F6, 0xFF00E5A8},
+            {0xFF1C0A14, 0xFF3A1226, 0xFFFF6FA8, 0xFFFFB86B},
+            {0xFF0A1418, 0xFF12303A, 0xFF80F0FF, 0xFFB388FF},
+            {0xFF0A0618, 0xFF1B0F40, 0xFFB388FF, 0xFF40C4FF},
+            {0xFF101404, 0xFF222E08, 0xFFC6FF00, 0xFF00E676},
+            {0xFF000000, 0xFF0A0A0A, 0xFF00E5FF, 0xFFFFFFFF},
+            {0xFF160608, 0xFF300C12, 0xFFFF5252, 0xFFFF8A80},
+            {0xFF14090A, 0xFF2E1514, 0xFFFF8A65, 0xFFFFD180},
+            {0xFF06141A, 0xFF0C2B30, 0xFF64FFDA, 0xFF18FFFF}};
+    static int id() { return Math.max(0, Math.min(C.length - 1, Store.getI("theme", 0))); }
     static int bg1() { return C[id()][0]; }
     static int bg2() { return C[id()][1]; }
     static int a1() { return id() == 5 ? hue(0) : C[id()][2]; }
@@ -46,6 +55,16 @@ class FxView extends View {
         if (bg == null) bg = new LinearGradient(0, 0, 0, h, Th.bg1(), Th.bg2(), Shader.TileMode.CLAMP);
         p.setShader(bg); c.drawRect(0, 0, w, h, p); p.setShader(null);
         int col = Th.a1();
+        // لکه‌های نورانی (شفق)؛ در حالت کم‌مصرف ثابت‌اند
+        float tt = Th.anim() && !Th.eco() ? (System.currentTimeMillis() % 120000) / 120000f * 6.2832f : 0f;
+        int[] bc = {Th.a1(), Th.a2(), Th.a1()};
+        for (int k = 0; k < 3; k++) {
+            float bx = w * (0.2f + 0.3f * k + 0.12f * (float) Math.sin(tt * (k + 1) + k)), by = h * (0.18f + 0.3f * k + 0.08f * (float) Math.cos(tt * (k + 2)));
+            float br = Math.max(w, h) * 0.42f;
+            p.setShader(new RadialGradient(bx, by, br, (bc[k] & 0xFFFFFF) | 0x2E000000, 0x00000000, Shader.TileMode.CLAMP));
+            c.drawCircle(bx, by, br, p);
+        }
+        p.setShader(null);
         for (int i = 0; i < x.length; i++) {
             if (Th.anim() && !Th.eco()) { y[i] -= s[i]; if (y[i] < -0.02f) { y[i] = 1.02f; x[i] = rnd.nextFloat(); } }
             p.setColor(col); p.setAlpha(i % 3 == 0 ? 70 : 38);
@@ -58,8 +77,11 @@ class FxView extends View {
 /** دکمه‌ی بزرگ اتصال با انیمیشن */
 class ConnectButton extends View {
     int state = 0; // 0 off 1 connecting 2 on
+    private long burstAt = 0;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     ConnectButton(Context c) { super(c); }
+    /** موج انفجاری لحظه‌ی اتصال (یک‌بار؛ حتی در حالت کم‌مصرف) */
+    void burst() { burstAt = System.currentTimeMillis(); invalidate(); }
     @Override protected void onMeasure(int w, int h) {
         int s = (int) (getResources().getDisplayMetrics().density * 210);
         setMeasuredDimension(s, s);
@@ -79,6 +101,14 @@ class ConnectButton extends View {
                 p.setAlpha((int) ((state == 2 ? 120 : 28) * (1 - q)));
                 c.drawCircle(cx, cy, R * (1.05f + q * 0.55f), p);
             }
+        }
+        long be = t - burstAt;
+        if (burstAt > 0 && be < 900) {
+            float q = be / 900f;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth((5 - 3 * q) * st); p.setColor(a1); p.setAlpha((int) (200 * (1 - q)));
+            c.drawCircle(cx, cy, R * (1.1f + q * 0.9f), p);
+            p.setColor(a2); p.setAlpha((int) (140 * (1 - q)));
+            c.drawCircle(cx, cy, R * (1.1f + q * 0.55f), p);
         }
         // حلقه‌ی اصلی
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6 * st); p.setAlpha(255);
@@ -102,7 +132,8 @@ class ConnectButton extends View {
         c.drawArc(ic, -50, 280, false, p);
         c.drawLine(cx, cy - R * 0.55f, cx, cy - R * 0.05f, p);
         if (isShown()) {
-            if (state == 1) postInvalidateDelayed(33);
+            if (burstAt > 0 && System.currentTimeMillis() - burstAt < 900) postInvalidateOnAnimation();
+            else if (state == 1) postInvalidateDelayed(33);
             else if (Th.anim() && !Th.eco()) postInvalidateDelayed(42);
         }
     }
@@ -223,6 +254,14 @@ class TabIcon extends View {
                 }
                 break;
             }
+            case 4: { // پروکسی (اشتراک‌گذاری)
+                c.drawCircle(6 * u, 12 * u, 2.8f * u, p);
+                c.drawCircle(18 * u, 5.5f * u, 2.8f * u, p);
+                c.drawCircle(18 * u, 18.5f * u, 2.8f * u, p);
+                c.drawLine(8.5f * u, 10.8f * u, 15.5f * u, 6.7f * u, p);
+                c.drawLine(8.5f * u, 13.2f * u, 15.5f * u, 17.3f * u, p);
+                break;
+            }
             default: { // تنظیمات
                 c.drawCircle(12 * u, 12 * u, 3.4f * u, p);
                 for (int k = 0; k < 8; k++) {
@@ -268,5 +307,55 @@ class SpeedIcon extends View {
         c.drawLine(cx, cy, (float) (cx + Math.cos(a) * (R - 6 * d)), (float) (cy + Math.sin(a) * (R - 6 * d)), p);
         p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy, 3 * d, p);
         if (Th.anim() && !Th.eco() && isShown()) postInvalidateDelayed(66);
+    }
+}
+
+/** دکمه‌ی آیکونی گرد: 0 بروزرسانی، 1 تست سرعت، 2 مرتب‌سازی، 3 کپی */
+class IconBtn extends View {
+    private final int type;
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    IconBtn(Context c, int type) { super(c); this.type = type; setClickable(true); }
+    /** یک چرخش کامل (نشانه‌ی در حال انجام) */
+    void spin() { animate().cancel(); setRotation(0f); animate().rotation(360f).setDuration(900).withEndAction(() -> setRotation(0f)).start(); }
+    @Override protected void onMeasure(int w, int h) {
+        int s = (int) (getResources().getDisplayMetrics().density * 44);
+        setMeasuredDimension(s, s);
+    }
+    @Override protected void onDraw(Canvas c) {
+        float w = getWidth(), d = getResources().getDisplayMetrics().density, u = w / 44f;
+        p.setStyle(Paint.Style.FILL); p.setColor(0x26FFFFFF);
+        c.drawCircle(w / 2, w / 2, w / 2 - d, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.4f * d); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+        p.setShader(new LinearGradient(0, 0, w, w, Th.a1(), Th.a2(), Shader.TileMode.CLAMP));
+        float cx = w / 2, cy = w / 2;
+        switch (type) {
+            case 0: {
+                RectF r = new RectF(cx - 9 * u, cy - 9 * u, cx + 9 * u, cy + 9 * u);
+                c.drawArc(r, -40, 280, false, p);
+                Path a = new Path();
+                float ax = (float) (cx + 9 * u * Math.cos(Math.toRadians(-40))), ay = (float) (cy + 9 * u * Math.sin(Math.toRadians(-40)));
+                a.moveTo(ax - 1 * u, ay - 6 * u); a.lineTo(ax, ay); a.lineTo(ax + 6 * u, ay - 2 * u);
+                c.drawPath(a, p);
+                break;
+            }
+            case 1: {
+                RectF r = new RectF(cx - 11 * u, cy - 9 * u, cx + 11 * u, cy + 13 * u);
+                c.drawArc(r, 165, 210, false, p);
+                c.drawLine(cx, cy + 2 * u, cx + 6 * u, cy - 5 * u, p);
+                p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy + 2 * u, 2 * u, p);
+                break;
+            }
+            case 2: {
+                c.drawLine(cx - 8 * u, cy - 6 * u, cx + 8 * u, cy - 6 * u, p);
+                c.drawLine(cx - 5 * u, cy, cx + 5 * u, cy, p);
+                c.drawLine(cx - 2 * u, cy + 6 * u, cx + 2 * u, cy + 6 * u, p);
+                break;
+            }
+            default: {
+                c.drawRoundRect(new RectF(cx - 8 * u, cy - 6 * u, cx + 3 * u, cy + 8 * u), 2 * u, 2 * u, p);
+                c.drawRoundRect(new RectF(cx - 3 * u, cy - 9 * u, cx + 8 * u, cy + 5 * u), 2 * u, 2 * u, p);
+            }
+        }
+        p.setShader(null);
     }
 }
