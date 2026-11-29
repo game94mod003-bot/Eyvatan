@@ -1305,7 +1305,7 @@ public class MainActivity extends Activity {
         l.addView(r1);
         LinearLayout r2 = new LinearLayout(this);
         r2.addView(ghost("🆕 v" + ver(), v -> UpdateCheck.run(this, true)), lp(0, -2, 1, 0, 0, 4, 0));
-        r2.addView(ghost("VPN ⚙", v -> { try { startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)); } catch (Throwable e) { toast("✕"); } }), lp(0, -2, 1, 4, 0, 4, 0));
+        r2.addView(ghost("VPN ⚙", v -> { try { startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)); } catch (Throwable ex) { toast("✕"); } }), lp(0, -2, 1, 4, 0, 4, 0));
         r2.addView(ghost("📣", v -> AdUi.openChannel(this)), lp(0, -2, 1, 4, 0, 4, 0));
         r2.addView(ghost("بازنشانی تنظیمات", v -> new AlertDialog.Builder(this).setTitle("بازنشانی تنظیمات؟")
                 .setMessage("همه‌ی تنظیمات به حالت اولیه برمی‌گردد. اشتراک‌ها، کانفیگ‌ها و آمار مصرف دست نمی‌خورند.")
