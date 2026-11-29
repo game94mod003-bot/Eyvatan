@@ -12,6 +12,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
@@ -50,7 +51,8 @@ public class MainActivity extends Activity {
 
     // home
     private ConnectButton cb;
-    private TextView tStatus, tNode, tPing, tPingT, tIp, tSpd;
+    private TextView tStatus, tNode, tPing, tPingT, tIp, tSpd, tMult;
+    private long lastMult = 0;
     private volatile long pingMs = -2, pingT = -2;
     private volatile String[] ipi;
     private volatile boolean testing;
@@ -80,6 +82,7 @@ public class MainActivity extends Activity {
         buildUi();
         if (Store.getI("updHours", 3) > 0 && subsDue()) refreshSubs(false);
         boolean crashed = showLastCrash();
+        if (System.currentTimeMillis() - Store.getL("updChecked", 0) > 24L * 3600_000L) h.postDelayed(() -> UpdateCheck.run(this, false), 4000);
         // تبلیغ ۵ ثانیه‌ای اول برنامه (فقط یک بار در هر اجرا)
         if (!crashed && b == null && !launchAdShown) {
             launchAdShown = true;
@@ -116,13 +119,28 @@ public class MainActivity extends Activity {
     }
 
     private final Runnable tickR = new Runnable() {
-        @Override public void run() { tick(); h.postDelayed(this, 1000); }
+        @Override public void run() {
+            try { tick(); } catch (Throwable t) { Diag.e("tick: " + t); }
+            h.postDelayed(this, 1000);
+        }
     };
     @Override protected void onResume() { super.onResume(); usageVer = -1; h.post(tickR); }
     @Override protected void onPause() { super.onPause(); h.removeCallbacks(tickR); }
 
     @Override protected void onActivityResult(int req, int res, Intent d) {
-        if (req == 1) { if (res == RESULT_OK) startVpn(); else toast("مجوز VPN داده نشد"); }
+        if (req == 1) { if (res == RESULT_OK) startVpn(); else toast("مجوز VPN داده نشد"); return; }
+        try {
+            if (req == SubsPage.REQ_GALLERY && res == RESULT_OK && d != null && d.getData() != null) {
+                final Uri u = d.getData();
+                new Thread(() -> {
+                    final String txt = Qr.decode(getApplicationContext(), u);
+                    runOnUiThread(() -> { if (txt == null) toast("QR پیدا نشد"); else handleText(txt, ""); });
+                }).start();
+                return;
+            }
+            com.google.zxing.integration.android.IntentResult r = com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(req, res, d);
+            if (r != null && r.getContents() != null) handleText(r.getContents(), "");
+        } catch (Throwable e) { Diag.e("onActivityResult: " + e); toast("خطا: " + e); }
     }
 
     // ===================== helpers =====================
@@ -267,7 +285,11 @@ public class MainActivity extends Activity {
         top.setPadding(dp(18), dp(12), dp(18), dp(6));
         TextView title = tv("ابولیکس", 24, Th.a1(), true);
         top.addView(title, lp(0, -2, 1, 0, 0, 0, 0));
-        top.addView(tv("v" + ver(), 12, MUTED, false));
+        top.addView(tv("v" + ver(), 12, MUTED, false), lp(-2, -2, 0, 0, 0, 8, 0));
+        IconBtn logBtn = new IconBtn(this, IconBtn.T_LOG, 36);
+        logBtn.setOnClickListener(v -> Diag.showLogs(this));
+        press(logBtn);
+        top.addView(logBtn);
         col.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
         content = new FrameLayout(this);
@@ -316,15 +338,24 @@ public class MainActivity extends Activity {
             t.setBackground(on ? shape(0x22FFFFFF, 0, 14) : null);
         }
         content.removeAllViews();
-        cb = null; tStatus = null; tDn = null; usageBox = null; proxyRefresh = null; perAppSw = null; tcpViews.clear(); lastNum.clear();
+        cb = null; tStatus = null; tMult = null; lastMult = 0; tDn = null; usageBox = null; proxyRefresh = null; perAppSw = null; tcpViews.clear(); lastNum.clear();
         View page;
-        switch (i) {
-            case 1: page = subsPage(); break;
-            case 2: page = statsPage(); break;
-            case 3: page = appsPage(); break;
-            case 4: page = proxyPage(); break;
-            case 5: page = settingsPage(); break;
-            default: page = homePage();
+        try {
+            switch (i) {
+                case 1: page = subsPage(); break;
+                case 2: page = statsPage(); break;
+                case 3: page = appsPage(); break;
+                case 4: page = proxyPage(); break;
+                case 5: page = settingsPage(); break;
+                default: page = homePage();
+            }
+        } catch (Throwable t) {   // خطای ساخت صفحه برنامه را نمی‌بندد؛ متن خطا با راه‌حل نشان داده می‌شود
+            Diag.e("page " + i + ": " + t);
+            LinearLayout box = new LinearLayout(this);
+            box.addView(tv("⚠ " + Diag.find(String.valueOf(t)).title + "\n" + Diag.find(String.valueOf(t)).code, 15, 0xFFFF9B9B, true), lp(-1, -2, 0, 20, 20, 20, 8));
+            final String raw = String.valueOf(t);
+            box.addView(btn("⧉", v -> Diag.showError(this, raw)), lp(-2, -2, 0, 20, 0, 0, 0));
+            page = scroll(box);
         }
         if (Th.anim()) {
             page.setAlpha(0f); page.setTranslationX((i >= prevTab ? -1 : 1) * dp(36));
@@ -374,7 +405,7 @@ public class MainActivity extends Activity {
         tStatus = tv("", 18, TXT, true); tStatus.setGravity(Gravity.CENTER);
         in.addView(tStatus, lp(-1, -2, 0, 0, 0, 0, 2));
         tNode = tv("", 13, MUTED, false); tNode.setGravity(Gravity.CENTER);
-        tNode.setOnClickListener(v -> showTab(1));
+        tNode.setOnClickListener(v -> { if (AbulixVpnService.state == 3 && !AbulixVpnService.err.isEmpty()) Diag.showError(this, AbulixVpnService.err); else showTab(1); });
         in.addView(tNode, lp(-1, -2, 0, 0, 0, 0, 14));
 
         LinearLayout c1 = card();
@@ -390,10 +421,29 @@ public class MainActivity extends Activity {
         c1.addView(tv("برای تست دوباره، روی همین کارت بزن", 11, MUTED, false));
         in.addView(c1);
 
+        LinearLayout ab = card();
+        LinearLayout abr = new LinearLayout(this);
+        abr.setGravity(Gravity.CENTER_VERTICAL);
+        IconBtn shield = new IconBtn(this, IconBtn.T_SHIELD);
+        shield.setClickable(false);
+        abr.addView(shield, lp(-2, -2, 0, 0, 0, 10, 0));
+        Switch abs = sw("مسدودسازی تبلیغات (قوی)", "", "adblockPro", true, () -> toast(AbulixVpnService.state == 2 ? "با اتصال بعدی اعمال می‌شود" : "✓"));
+        abr.addView(abs, lp(0, -2, 1, 0, 0, 0, 0));
+        ab.addView(abr);
+        in.addView(ab);
+
         LinearLayout c2 = card();
         c2.addView(tv("سرعت لحظه‌ای", 14, MUTED, false));
         tSpd = tv("", 18, TXT, true);
-        c2.addView(tSpd, lp(-1, -2, 0, 0, 6, 0, 0));
+        LinearLayout spr = new LinearLayout(this);
+        spr.setGravity(Gravity.CENTER_VERTICAL);
+        tMult = tv("×؟", 15, MUTED, true);
+        tMult.setPadding(dp(12), dp(4), dp(12), dp(4));
+        tMult.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("ضریب مصرف: " + multInfo()[0]).setMessage((String) multInfo()[2]).setPositiveButton("باشه", null).show());
+        press(tMult);
+        spr.addView(tMult, lp(-2, -2, 0, 0, 0, 12, 0));
+        spr.addView(tSpd, lp(0, -2, 1, 0, 0, 0, 0));
+        c2.addView(spr, lp(-1, -2, 0, 0, 6, 0, 0));
         c2.setOnClickListener(v -> showTab(2));
         in.addView(c2);
         in.addView(quotaCard());
@@ -411,11 +461,54 @@ public class MainActivity extends Activity {
         if (st == 1) { stopVpn(); return; }
         if (smartBusy) return;
         if (Store.getS("sel", "").isEmpty()) { toast("اول یک اشتراک یا کانفیگ اضافه کن"); showTab(1); return; }
-        // وصل شدن: تبلیغ ۳ ثانیه‌ای، بعد انتخاب هوشمند بهترین کانفیگ، بعد اتصال
-        AdUi.show(this, AdUi.ACTION_MS, () -> smartThenConnect(() -> {
+        final Runnable go = () -> smartThenConnect(() -> {
             Intent p = VpnService.prepare(this);
             if (p != null) startActivityForResult(p, 1); else startVpn();
-        }));
+        });
+        String[] insec = insecureInfo(Store.getS("sel", ""));
+        if (insec != null) confirmInsecure(insec, go); else go.run();   // اشتراک/کانفیگ ناامن: اول تأیید کاربر
+    }
+
+    /** دلیل ناامن بودن کانفیگ/اشتراک انتخابی (یا null)؛ {متن، کلید یادآوری} */
+    private String[] insecureInfo(String link) {
+        try {
+            Cfg.Node n = Cfg.parse(link);
+            if (n == null) return null;
+            String subUrl = "";
+            JSONArray cf = Store.getA("cfgs");
+            for (int i = 0; i < cf.length(); i++) if (cf.getJSONObject(i).optString("link").equals(link)) { subUrl = cf.getJSONObject(i).optString("sub"); break; }
+            String key = subUrl.isEmpty() ? "cfg:" + link : "sub:" + subUrl;
+            if (Store.getB("trust:" + key, false)) return null;
+            List<String> why = new ArrayList<>();
+            if (subUrl.toLowerCase(Locale.ROOT).startsWith("http://")) why.add("لینک اشتراک با HTTP (بدون رمزنگاری) دریافت می‌شود");
+            JSONArray subs = Store.getA("subs");
+            for (int i = 0; i < subs.length(); i++) {
+                JSONObject so = subs.getJSONObject(i);
+                if (so.optString("url").equals(subUrl) && so.optString("m").contains("خودامضا")) why.add("گواهی سایت اشتراک خودامضا/نامعتبر است");
+            }
+            boolean tlsProto = n.proto.equals("vless") || n.proto.equals("vmess") || n.proto.equals("trojan");
+            if (tlsProto && n.g("sec").equals("none")) why.add("اتصال به سرور بدون TLS (رمزنگاری) است");
+            if (Cfg.truthy(n.g("insecure"))) why.add("بررسی گواهی TLS خاموش است (allowInsecure)");
+            if (n.proto.equals("ss") && (n.method.equals("none") || n.method.equals("plain"))) why.add("Shadowsocks بدون رمزنگاری");
+            if (n.proto.equals("socks")) why.add("پروکسی SOCKS رمزنگاری ندارد");
+            if (why.isEmpty()) return null;
+            return new String[]{"• " + android.text.TextUtils.join("\n• ", why), key};
+        } catch (Exception e) { return null; }
+    }
+
+    private void confirmInsecure(final String[] info, final Runnable go) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        TextView msg = tv("این اشتراک یا کانفیگ به نظر ناامن می‌آید. لطفاً از صحت آن مطمئن شوید و اگر واقعاً می‌خواهید وصل شوید «تأیید» را بزنید.\n\n" + info[0], 13, 0xFF222222, false);
+        box.addView(msg);
+        final CheckBox remember = new CheckBox(this);
+        remember.setText("یادم بماند؛ برای این اشتراک دیگر نپرس");
+        remember.setTextColor(0xFF222222);
+        box.addView(remember, lp(-1, -2, 0, 10, 0, 0, 0));
+        new AlertDialog.Builder(this).setTitle("⚠ ناامن").setView(box)
+                .setPositiveButton("تأیید و اتصال", (d, w) -> { if (remember.isChecked()) Store.putB("trust:" + info[1], true); go.run(); })
+                .setNegativeButton("انصراف", null).show();
     }
 
     private void startVpn() {
@@ -493,6 +586,7 @@ public class MainActivity extends Activity {
     // ===================== tick =====================
     private void tick() {
         int st = AbulixVpnService.state;
+        if (st == 3 && lastState != 3 && !AbulixVpnService.err.isEmpty()) { Diag.e("connect failed: " + AbulixVpnService.err); Diag.showError(this, AbulixVpnService.err); }
         if (st == 2 && lastState != 2) { runTests(); if (cb != null) cb.burst(); }
         if (st != 2 && lastState == 2) { pingMs = -2; pingT = -2; ipi = null; testing = false; }
         lastState = st;
@@ -522,6 +616,12 @@ public class MainActivity extends Activity {
                     : testing ? "IP خروجی: در حال دریافت…" : "IP خروجی: ناموفق";
             tIp.setText(ipt);
             tSpd.setText("↓ " + fmt(AbulixVpnService.dnSp) + "/s     ↑ " + fmt(AbulixVpnService.upSp) + "/s");
+            if (tMult != null && nowT - lastMult > 4000) {
+                lastMult = nowT;
+                Object[] mi = multInfo();
+                tMult.setText((String) mi[0]); tMult.setTextColor((Integer) mi[1]);
+                tMult.setBackground(shape(((Integer) mi[1] & 0xFFFFFF) | 0x26000000, (Integer) mi[1], 14));
+            }
         }
         if (proxyRefresh != null) { try { proxyRefresh.run(); } catch (Throwable ignored) { } }
         if (usageBox != null) {
@@ -583,6 +683,49 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * ضریب واقعی: مصرفی که پنل ثبت می‌کند ÷ مصرفی که خود برنامه از همین اشتراک شمرده.
+     * فقط وقتی حداقل ۳۰ مگابایت مصرف محلی جمع شده باشد (برای دقت) حساب می‌شود.
+     */
+    private static void trackRatio(JSONObject s) {
+        try {
+            if (!s.optBoolean("hasq", false)) return;
+            long used = s.optLong("up") + s.optLong("dn");
+            long loc = Store.getL("subLoc:" + s.optString("url"), 0);
+            if (!s.has("bUsed") || used < s.optLong("bUsed") || loc < s.optLong("bLoc")) { s.put("bUsed", used).put("bLoc", loc); s.remove("ratio"); return; }
+            long dUsed = used - s.optLong("bUsed"), dLoc = loc - s.optLong("bLoc");
+            if (dLoc >= 30_000_000L) s.put("ratio", dUsed / (double) dLoc).put("ratioLoc", dLoc);
+        } catch (Exception ignored) { }
+    }
+
+    /** {متن چیپ، رنگ، توضیح} ضریب کانفیگ فعلی */
+    private Object[] multInfo() {
+        Cfg.Node n = Cfg.parse(Store.getS("sel", ""));
+        Double byName = Mult.fromName(n == null ? "" : n.name);
+        JSONObject sub = subOfSelected();
+        Double meas = null; long mloc = 0;
+        if (sub != null && sub.optDouble("ratio", -1) >= 0 && sub.optLong("ratioLoc") >= 30_000_000L) { meas = sub.optDouble("ratio"); mloc = sub.optLong("ratioLoc"); }
+        StringBuilder why = new StringBuilder();
+        String txt; int col;
+        if (byName != null) {
+            txt = "×" + Mult.fmt(byName);
+            col = byName <= 1.0 ? 0xFF4CFF9A : byName <= 2.0 ? 0xFFFFD54F : 0xFFFF6B6B;
+            why.append("ضریب از نام کانفیگ خوانده شد: ×").append(Mult.fmt(byName)).append("\n(یعنی هر ۱ مگابایت مصرف واقعی، ").append(Mult.fmt(byName)).append(" مگابایت از حجم اشتراک کم می‌شود.)");
+            if (meas != null) why.append("\n\nاندازه‌گیری واقعی (").append(fmt(mloc)).append(" مصرف): ×").append(Mult.fmt(meas));
+        } else if (meas != null) {
+            txt = "≈×" + Mult.fmt(meas);
+            col = meas <= 1.15 ? 0xFF4CFF9A : meas <= 2.0 ? 0xFFFFD54F : 0xFFFF6B6B;
+            why.append("در نام کانفیگ ضریبی نوشته نشده؛ ضریب اندازه‌گیری شد:\nمصرف ثبت‌شده‌ی پنل ÷ مصرف واقعی تو (").append(fmt(mloc)).append(") = ×").append(Mult.fmt(meas));
+            why.append("\n\n⚠ اگر چند دستگاه با همین اشتراک وصل‌اند، عدد بزرگ‌تر از واقعیت نشان داده می‌شود. پنل‌ها چند دقیقه دیر بروز می‌شوند.");
+        } else {
+            txt = "×؟"; col = MUTED;
+            why.append("ضریبی در نام این کانفیگ نیست و هنوز اندازه‌گیری نشده؛ برای همین عدد نمی‌دهم (حدس نمی‌زنم).\n\nاندازه‌گیری خودکار: بعد از حدود ۳۰ مگابایت مصرف با این اشتراک، یک بار «بروزرسانی اشتراک» را بزن تا ضریب واقعی محاسبه شود.");
+            if (sub == null) why.append("\n\n(این کانفیگ از اشتراک نیست؛ پنلی برای مقایسه ندارد.)");
+            else if (!sub.optBoolean("hasq", false)) why.append("\n\n(پنل این اشتراک حجم مصرفی را اعلام نمی‌کند؛ اندازه‌گیری ممکن نیست.)");
+        }
+        return new Object[]{txt, col, why.toString()};
+    }
+
     /** هدر Subscription-Userinfo: upload=..; download=..; total=..; expire=.. */
     private static void applyInfo(JSONObject s, String info) {
         if (info == null || info.isEmpty()) return;
@@ -616,7 +759,7 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    private void refreshSubs(final boolean loud) {
+    void refreshSubs(final boolean loud) {
         new Thread(() -> {
             int ok = 0, fail = 0; String method = "", lastErr = "";
             JSONArray subs = Store.getA("subs");
@@ -648,6 +791,7 @@ public class MainActivity extends Activity {
                     putConfigs(url, links, true);
                     s.put("time", System.currentTimeMillis()).put("n", links.size()).put("m", r.method).put("e", "").put("skip", out.skippedText());
                     applyInfo(s, r.info);
+                    trackRatio(s);
                     method = r.method; ok++;
                 } catch (Exception e) {
                     fail++;
@@ -671,18 +815,42 @@ public class MainActivity extends Activity {
     }
 
     private void addSub(String name, String url) {
-        if (!url.startsWith("http")) { toast("لینک اشتراک باید با http شروع شود"); return; }
+        if (!url.toLowerCase(Locale.ROOT).startsWith("http")) { toast("لینک اشتراک باید با http یا https شروع شود"); return; }
         synchronized (L) {
             JSONArray a = Store.getA("subs");
             for (int i = 0; i < a.length(); i++) if (a.optJSONObject(i).optString("url").equals(url)) { toast("این اشتراک قبلاً اضافه شده"); return; }
             try {
-                String nm = name.isEmpty() ? new java.net.URL(url).getHost() : name;
+                String nm = name;
+                if (nm == null || nm.isEmpty()) {   // اسم خودکار: «اشتراک ۱»، «اشتراک ۲» …
+                    int k = a.length() + 1;
+                    while (true) {
+                        String cand = "اشتراک " + k; boolean dup = false;
+                        for (int i = 0; i < a.length(); i++) if (cand.equals(a.optJSONObject(i).optString("name"))) dup = true;
+                        if (!dup) { nm = cand; break; }
+                        k++;
+                    }
+                }
                 a.put(new JSONObject().put("name", nm).put("url", url).put("time", 0).put("n", 0));
             } catch (Exception e) { toast("لینک نامعتبر"); return; }
             Store.putA("subs", a);
         }
-        toast("در حال دریافت اشتراک…");
+        Diag.i("sub added: " + url);
+        toast("…");
         refreshSubs(true);
+        showTab(1);
+    }
+
+    /** متن واردشده (کلیپ‌بورد، QR، دستی): لینک اشتراک → اشتراک جدید؛ کانفیگ‌ها → بخش «دستی» */
+    void handleText(String text, String name) {
+        String t = text == null ? "" : text.trim();
+        if (t.isEmpty()) { toast("خالی است"); return; }
+        String first = t.split("\\s")[0];
+        String lo = first.toLowerCase(Locale.ROOT);
+        if (lo.startsWith("http://") || lo.startsWith("https://")) { addSub(name, first); return; }
+        List<String> l = extract(t);
+        if (l.isEmpty()) { toast("کانفیگ معتبری پیدا نشد"); Diag.w("handleText: nothing found"); return; }
+        putConfigs("", l, false);
+        toast("✓ " + l.size());
         showTab(1);
     }
 
@@ -703,7 +871,7 @@ public class MainActivity extends Activity {
         showTab(1);
     }
 
-    private void deleteConfig(String link) {
+    void deleteConfig(String link) {
         synchronized (L) {
             try {
                 JSONArray c = Store.getA("cfgs"), nc = new JSONArray();
@@ -715,20 +883,16 @@ public class MainActivity extends Activity {
         showTab(1);
     }
 
-    private void importClipboard() {
+    void importClipboard() {
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         ClipData cd = cm.getPrimaryClip();
         String t = cd != null && cd.getItemCount() > 0 ? cd.getItemAt(0).coerceToText(this).toString().trim() : "";
         if (t.isEmpty()) { toast("کلیپ‌بورد خالی است"); return; }
-        if (t.startsWith("http")) { addSub("", t.split("\\s")[0]); return; }
-        List<String> l = extract(t);
-        if (l.isEmpty()) { toast("کانفیگ معتبری پیدا نشد"); return; }
-        putConfigs("", l, false);
-        toast(l.size() + " کانفیگ اضافه شد");
-        showTab(1);
+        handleText(t, "");
     }
 
-    private void testAll() { SpeedUi.show(this, true); }
+    /** تست همه‌ی کانفیگ‌ها؛ نتیجه همین‌جا داخل تب اشتراک (نوار پیشرفت) نشان داده می‌شود */
+    void testAll() { showTab(1); SubsPage.test(this, SubsPage.allLinks()); }
 
     void selectFastest() {
         JSONArray c = Store.getA("cfgs");
@@ -751,7 +915,7 @@ public class MainActivity extends Activity {
         toast("کپی شد");
     }
 
-    private void shareText(String t) {
+    void shareText(String t) {
         Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t);
         startActivity(Intent.createChooser(i, "اشتراک‌گذاری"));
     }
@@ -778,104 +942,14 @@ public class MainActivity extends Activity {
         }).show();
     }
 
-    private void confirmDeleteSub(final String url, String name) {
+    void confirmDeleteSub(final String url, String name) {
         new AlertDialog.Builder(this).setTitle("حذف اشتراک").setMessage("«" + name + "» و همه‌ی کانفیگ‌هایش حذف شود؟")
                 .setPositiveButton("حذف", (d, w) -> deleteSub(url)).setNegativeButton("انصراف", null).show();
     }
 
-    private View subsPage() {
-        LinearLayout in = new LinearLayout(this);
-        LinearLayout add = card();
-        add.addView(tv("افزودن اشتراک", 15, Th.a1(), true));
-        final EditText en = edit("نام (اختیاری)"), eu = edit("لینک اشتراک  https://…");
-        eu.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
-        add.addView(en, lp(-1, -2, 0, 0, 8, 0, 0));
-        add.addView(eu, lp(-1, -2, 0, 0, 6, 0, 8));
-        LinearLayout br = new LinearLayout(this);
-        br.addView(btn("افزودن", v -> { String u = eu.getText().toString().trim(); if (!u.isEmpty()) addSub(en.getText().toString().trim(), u); }), lp(0, -2, 1, 0, 0, 6, 0));
-        br.addView(ghost("از کلیپ‌بورد", v -> importClipboard()), lp(-2, -2, 0, 6, 0, 0, 0));
-        add.addView(br);
-        in.addView(add);
+    private View subsPage() { return SubsPage.build(this); }
 
-        JSONArray subs = Store.getA("subs");
-        SimpleDateFormat f = new SimpleDateFormat("MM/dd  HH:mm", Locale.US);
-        for (int i = 0; i < subs.length(); i++) {
-            final JSONObject s = subs.optJSONObject(i);
-            LinearLayout c = card();
-            LinearLayout sh = new LinearLayout(this); sh.setGravity(Gravity.CENTER_VERTICAL);
-            sh.addView(tv(s.optString("name"), 15, TXT, true), lp(0, -2, 1, 0, 0, 6, 0));
-            IconBtn sib = new IconBtn(this, 1);
-            sib.setOnClickListener(v -> SpeedUi.show(this, true));
-            sh.addView(sib);
-            c.addView(sh);
-            long tm = s.optLong("time");
-            if (!s.optString("e").isEmpty()) c.addView(tv("⚠ " + s.optString("e"), 11, 0xFFFF9B9B, false));
-            View qv = quotaView(s);
-            if (qv != null) c.addView(qv, lp(-1, -2, 0, 0, 6, 0, 4));
-            if (!s.optString("skip").isEmpty()) c.addView(tv("ℹ️ پشتیبانی‌نشده در این اشتراک: " + s.optString("skip"), 11, 0xFFFFD54F, false));
-            c.addView(tv(s.optInt("n") + " کانفیگ  •  " + (tm == 0 ? "هنوز بروزرسانی نشده" : f.format(new Date(tm)) + (s.optString("m").isEmpty() ? "" : "  •  " + s.optString("m"))), 12, MUTED, false));
-            LinearLayout r = new LinearLayout(this);
-            r.addView(ghost("بروزرسانی", v -> { toast("در حال بروزرسانی…"); refreshSubs(true); }), lp(0, -2, 1, 0, 8, 4, 0));
-            r.addView(ghost("کپی لینک", v -> copyText(s.optString("url"))), lp(0, -2, 1, 4, 8, 4, 0));
-            r.addView(ghost("🗑 حذف", v -> confirmDeleteSub(s.optString("url"), s.optString("name"))), lp(0, -2, 1, 4, 8, 0, 0));
-            c.addView(r);
-            in.addView(c);
-        }
-
-        JSONArray cf = Store.getA("cfgs");
-        LinearLayout hd = new LinearLayout(this); hd.setGravity(Gravity.CENTER_VERTICAL);
-        hd.addView(tv("کانفیگ‌ها (" + cf.length() + ")", 15, Th.a1(), true), lp(0, -2, 1, 4, 0, 0, 0));
-        in.addView(hd, lp(-1, -2, 0, 0, 2, 0, 8));
-        LinearLayout hb = new LinearLayout(this);
-        hb.addView(ghost("⚡ تست سرعت", v -> testAll()), lp(0, -2, 1, 0, 0, 4, 0));
-        hb.addView(ghost("⇅ مرتب‌سازی", v -> new AlertDialog.Builder(this).setTitle("مرتب‌سازی کانفیگ‌ها")
-                .setItems(new String[]{"بهترین ریل دیلی", "بهترین پینگ", "نام (الفبا)", "نوع پروتکل"}, (dd, w) -> { Store.putI("sort", w); showTab(1); }).show()), lp(0, -2, 1, 4, 0, 4, 0));
-        hb.addView(ghost("سریع‌ترین", v -> selectFastest()), lp(0, -2, 1, 4, 0, 0, 0));
-        in.addView(hb, lp(-1, -2, 0, 0, 0, 0, 8));
-        String sel = Store.getS("sel", "");
-        if (cf.length() == 0) in.addView(tv("هنوز کانفیگی نداری. یک لینک اشتراک اضافه کن.", 13, MUTED, false));
-        final List<JSONObject> sortedCfg = new ArrayList<>();
-        for (int i = 0; i < cf.length(); i++) { JSONObject o0 = cf.optJSONObject(i); if (o0 != null) sortedCfg.add(o0); }
-        final int sortMode = Store.getI("sort", 0);
-        Collections.sort(sortedCfg, (x, y) -> SpeedUi.compare(this, x.optString("link"), x.optString("name"), y.optString("link"), y.optString("name"), sortMode));
-        for (int i = 0; i < sortedCfg.size(); i++) {
-            JSONObject o = sortedCfg.get(i);
-            final String link = o.optString("link");
-            boolean on = link.equals(sel);
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(14), dp(11), dp(14), dp(11));
-            row.setBackground(shape(on ? ((Th.a1() & 0xFFFFFF) | 0x33000000) : 0x1AFFFFFF, on ? Th.a1() : 0x1FFFFFFF, 14));
-            Cfg.Node n = Cfg.parse(link);
-            final String cname = o.optString("name");
-            TextView mn = tv("⋮", 20, MUTED, true);
-            mn.setPadding(dp(4), 0, dp(14), 0);
-            mn.setOnClickListener(v -> configMenu(link, cname));
-            row.addView(mn);
-            TextView nm = tv(o.optString("name"), 14, TXT, on);
-            nm.setSingleLine(true); nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            row.addView(nm, lp(0, -2, 1, 0, 0, 8, 0));
-            row.addView(tv(n == null ? "?" : n.proto.toUpperCase(), 10, MUTED, true), lp(-2, -2, 0, 0, 0, 8, 0));
-            TextView pgv = tv("", 11, MUTED, true);
-            pgv.setGravity(Gravity.CENTER);
-            Long known, knownP; synchronized (tcp) { known = tcp.get(link); knownP = pg.get(link); }
-            if (known != null) styled(pgv, knownP == null ? -1 : knownP, known);
-            tcpViews.put(link, pgv);
-            row.addView(pgv);
-            press(row);
-            row.setOnClickListener(v -> {
-                Store.putS("sel", link);
-                toast(AbulixVpnService.state == 2 ? "انتخاب شد — برای اعمال، قطع و دوباره وصل شو" : "انتخاب شد");
-                showTab(1);
-            });
-            row.setOnLongClickListener(v -> { configMenu(link, cname); return true; });
-            in.addView(row, lp(-1, -2, 0, 0, 0, 0, 6));
-        }
-        if (cf.length() > 0) in.addView(tv("روی ⋮ بزن: تست، کپی، اشتراک‌گذاری، حذف", 11, MUTED, false), lp(-1, -2, 0, 4, 6, 0, 0));
-        return scroll(in);
-    }
-
-    private EditText edit(String hint) {
+    EditText edit(String hint) {
         EditText e = new EditText(this);
         e.setHint(hint); e.setHintTextColor(0x669AA6C8); e.setTextColor(TXT); e.setTextSize(14);
         e.setSingleLine(true); e.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -899,7 +973,7 @@ public class MainActivity extends Activity {
     }
 
     /** نوار و متن حجم باقی‌مانده و روزهای مانده؛ null اگر پنل اطلاعاتی نداده باشد */
-    private View quotaView(JSONObject s) {
+    View quotaView(JSONObject s) {
         if (s == null || !s.optBoolean("hasq", false)) return null;
         long tot = s.optLong("tot"), used = s.optLong("up") + s.optLong("dn"), exp = s.optLong("exp");
         LinearLayout b = new LinearLayout(this);
@@ -931,7 +1005,7 @@ public class MainActivity extends Activity {
         ref.setOnClickListener(v -> { ref.spin(); toast("در حال بروزرسانی اشتراک‌ها…"); refreshSubs(true); });
         qh.addView(ref, lp(-2, -2, 0, 0, 0, 8, 0));
         IconBtn spd = new IconBtn(this, 1);
-        spd.setOnClickListener(v -> SpeedUi.show(this, true));
+        spd.setOnClickListener(v -> testAll());
         qh.addView(spd);
         c.addView(qh);
         JSONObject sub = subOfSelected();
@@ -1218,7 +1292,7 @@ public class MainActivity extends Activity {
         LinearLayout l = section("ابزار و اطلاعات", null);
         l.addView(tv(componentStatus(), 12, TXT, false), lp(-1, -2, 0, 4, 0, 0, 8));
         LinearLayout r1 = new LinearLayout(this);
-        r1.addView(ghost("لاگ هسته", v -> showLog()), lp(0, -2, 1, 0, 0, 4, 0));
+        r1.addView(ghost("📜", v -> Diag.showLogs(this)), lp(0, -2, 1, 0, 0, 4, 0));
         r1.addView(ghost("آخرین کرش", v -> {
             java.io.File f = App.crashFile(this);
             String x = f.exists() ? readFile(f) : "";
@@ -1230,7 +1304,9 @@ public class MainActivity extends Activity {
         }), lp(0, -2, 1, 4, 0, 0, 0));
         l.addView(r1);
         LinearLayout r2 = new LinearLayout(this);
-        r2.addView(ghost("کانال تلگرام ابولیکس", v -> AdUi.openChannel(this)), lp(0, -2, 1, 0, 0, 4, 0));
+        r2.addView(ghost("🆕 v" + ver(), v -> UpdateCheck.run(this, true)), lp(0, -2, 1, 0, 0, 4, 0));
+        r2.addView(ghost("VPN ⚙", v -> { try { startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)); } catch (Throwable e) { toast("✕"); } }), lp(0, -2, 1, 4, 0, 4, 0));
+        r2.addView(ghost("📣", v -> AdUi.openChannel(this)), lp(0, -2, 1, 4, 0, 4, 0));
         r2.addView(ghost("بازنشانی تنظیمات", v -> new AlertDialog.Builder(this).setTitle("بازنشانی تنظیمات؟")
                 .setMessage("همه‌ی تنظیمات به حالت اولیه برمی‌گردد. اشتراک‌ها، کانفیگ‌ها و آمار مصرف دست نمی‌خورند.")
                 .setPositiveButton("بازنشانی", (dd, w) -> { Store.resetSettings(); buildUi(); toast("انجام شد"); })

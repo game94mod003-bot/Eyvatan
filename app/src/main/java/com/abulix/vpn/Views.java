@@ -310,26 +310,29 @@ class SpeedIcon extends View {
     }
 }
 
-/** دکمه‌ی آیکونی گرد: 0 بروزرسانی، 1 تست سرعت، 2 مرتب‌سازی، 3 کپی */
+/** دکمه‌ی آیکونی گرد؛ نوع‌ها در ثابت‌های T_* */
 class IconBtn extends View {
-    private final int type;
+    static final int T_REFRESH = 0, T_SPEED = 1, T_SORT = 2, T_COPY = 3, T_SHARE = 4, T_TRASH = 5, T_MORE = 6, T_PLUS = 7,
+            T_QR = 8, T_CAMERA = 9, T_CLIP = 10, T_PEN = 11, T_SHIELD = 12, T_BOLT = 13, T_IMAGE = 14, T_LOG = 15, T_CHECK = 16, T_UP = 17;
+    private final int type, sizeDp;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    IconBtn(Context c, int type) { super(c); this.type = type; setClickable(true); }
+    IconBtn(Context c, int type) { this(c, type, 44); }
+    IconBtn(Context c, int type, int sizeDp) { super(c); this.type = type; this.sizeDp = sizeDp; setClickable(true); }
     /** یک چرخش کامل (نشانه‌ی در حال انجام) */
     void spin() { animate().cancel(); setRotation(0f); animate().rotation(360f).setDuration(900).withEndAction(() -> setRotation(0f)).start(); }
     @Override protected void onMeasure(int w, int h) {
-        int s = (int) (getResources().getDisplayMetrics().density * 44);
+        int s = (int) (getResources().getDisplayMetrics().density * sizeDp);
         setMeasuredDimension(s, s);
     }
     @Override protected void onDraw(Canvas c) {
         float w = getWidth(), d = getResources().getDisplayMetrics().density, u = w / 44f;
-        p.setStyle(Paint.Style.FILL); p.setColor(0x26FFFFFF);
+        p.setStyle(Paint.Style.FILL); p.setShader(null); p.setColor(0x26FFFFFF);
         c.drawCircle(w / 2, w / 2, w / 2 - d, p);
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.4f * d); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.3f * d * (sizeDp / 44f > 0.8f ? 1f : 0.85f)); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
         p.setShader(new LinearGradient(0, 0, w, w, Th.a1(), Th.a2(), Shader.TileMode.CLAMP));
         float cx = w / 2, cy = w / 2;
         switch (type) {
-            case 0: {
+            case T_REFRESH: {
                 RectF r = new RectF(cx - 9 * u, cy - 9 * u, cx + 9 * u, cy + 9 * u);
                 c.drawArc(r, -40, 280, false, p);
                 Path a = new Path();
@@ -338,22 +341,127 @@ class IconBtn extends View {
                 c.drawPath(a, p);
                 break;
             }
-            case 1: {
-                RectF r = new RectF(cx - 11 * u, cy - 9 * u, cx + 11 * u, cy + 13 * u);
-                c.drawArc(r, 165, 210, false, p);
+            case T_SPEED: {
+                c.drawArc(new RectF(cx - 11 * u, cy - 9 * u, cx + 11 * u, cy + 13 * u), 165, 210, false, p);
                 c.drawLine(cx, cy + 2 * u, cx + 6 * u, cy - 5 * u, p);
                 p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy + 2 * u, 2 * u, p);
                 break;
             }
-            case 2: {
+            case T_SORT: {
                 c.drawLine(cx - 8 * u, cy - 6 * u, cx + 8 * u, cy - 6 * u, p);
                 c.drawLine(cx - 5 * u, cy, cx + 5 * u, cy, p);
                 c.drawLine(cx - 2 * u, cy + 6 * u, cx + 2 * u, cy + 6 * u, p);
                 break;
             }
-            default: {
+            case T_COPY: {
                 c.drawRoundRect(new RectF(cx - 8 * u, cy - 6 * u, cx + 3 * u, cy + 8 * u), 2 * u, 2 * u, p);
                 c.drawRoundRect(new RectF(cx - 3 * u, cy - 9 * u, cx + 8 * u, cy + 5 * u), 2 * u, 2 * u, p);
+                break;
+            }
+            case T_SHARE: {
+                p.setStyle(Paint.Style.STROKE);
+                c.drawCircle(cx - 7 * u, cy, 3 * u, p);
+                c.drawCircle(cx + 7 * u, cy - 7 * u, 3 * u, p);
+                c.drawCircle(cx + 7 * u, cy + 7 * u, 3 * u, p);
+                c.drawLine(cx - 4.3f * u, cy - 1.5f * u, cx + 4.5f * u, cy - 5.5f * u, p);
+                c.drawLine(cx - 4.3f * u, cy + 1.5f * u, cx + 4.5f * u, cy + 5.5f * u, p);
+                break;
+            }
+            case T_TRASH: {
+                c.drawLine(cx - 8 * u, cy - 5 * u, cx + 8 * u, cy - 5 * u, p);
+                c.drawLine(cx - 3 * u, cy - 8 * u, cx + 3 * u, cy - 8 * u, p);
+                Path t = new Path();
+                t.moveTo(cx - 6 * u, cy - 5 * u); t.lineTo(cx - 5 * u, cy + 8 * u); t.lineTo(cx + 5 * u, cy + 8 * u); t.lineTo(cx + 6 * u, cy - 5 * u);
+                c.drawPath(t, p);
+                c.drawLine(cx - 2 * u, cy - 2 * u, cx - 2 * u, cy + 5 * u, p);
+                c.drawLine(cx + 2 * u, cy - 2 * u, cx + 2 * u, cy + 5 * u, p);
+                break;
+            }
+            case T_MORE: {
+                p.setStyle(Paint.Style.FILL);
+                c.drawCircle(cx, cy - 7 * u, 2 * u, p); c.drawCircle(cx, cy, 2 * u, p); c.drawCircle(cx, cy + 7 * u, 2 * u, p);
+                break;
+            }
+            case T_PLUS: {
+                c.drawLine(cx - 8 * u, cy, cx + 8 * u, cy, p);
+                c.drawLine(cx, cy - 8 * u, cx, cy + 8 * u, p);
+                break;
+            }
+            case T_QR: {
+                float s = 6 * u;
+                c.drawRect(cx - 9 * u, cy - 9 * u, cx - 9 * u + s, cy - 9 * u + s, p);
+                c.drawRect(cx + 3 * u, cy - 9 * u, cx + 3 * u + s, cy - 9 * u + s, p);
+                c.drawRect(cx - 9 * u, cy + 3 * u, cx - 9 * u + s, cy + 3 * u + s, p);
+                p.setStyle(Paint.Style.FILL);
+                c.drawRect(cx + 3 * u, cy + 3 * u, cx + 6 * u, cy + 6 * u, p);
+                c.drawRect(cx + 7 * u, cy + 7 * u, cx + 9.5f * u, cy + 9.5f * u, p);
+                break;
+            }
+            case T_CAMERA: {
+                c.drawRoundRect(new RectF(cx - 10 * u, cy - 6 * u, cx + 10 * u, cy + 8 * u), 3 * u, 3 * u, p);
+                c.drawLine(cx - 4 * u, cy - 6 * u, cx - 2 * u, cy - 9 * u, p);
+                c.drawLine(cx - 2 * u, cy - 9 * u, cx + 2 * u, cy - 9 * u, p);
+                c.drawLine(cx + 2 * u, cy - 9 * u, cx + 4 * u, cy - 6 * u, p);
+                c.drawCircle(cx, cy + 1 * u, 3.5f * u, p);
+                break;
+            }
+            case T_CLIP: {
+                c.drawRoundRect(new RectF(cx - 8 * u, cy - 8 * u, cx + 8 * u, cy + 10 * u), 3 * u, 3 * u, p);
+                c.drawRoundRect(new RectF(cx - 4 * u, cy - 11 * u, cx + 4 * u, cy - 6 * u), 2 * u, 2 * u, p);
+                c.drawLine(cx - 4 * u, cy, cx + 4 * u, cy, p);
+                c.drawLine(cx - 4 * u, cy + 4 * u, cx + 2 * u, cy + 4 * u, p);
+                break;
+            }
+            case T_PEN: {
+                c.drawLine(cx - 8 * u, cy + 8 * u, cx - 6 * u, cy + 3 * u, p);
+                c.drawLine(cx - 6 * u, cy + 3 * u, cx + 4 * u, cy - 7 * u, p);
+                c.drawLine(cx + 4 * u, cy - 7 * u, cx + 8 * u, cy - 3 * u, p);
+                c.drawLine(cx + 8 * u, cy - 3 * u, cx - 2 * u, cy + 7 * u, p);
+                c.drawLine(cx - 2 * u, cy + 7 * u, cx - 8 * u, cy + 8 * u, p);
+                break;
+            }
+            case T_SHIELD: {
+                Path sh = new Path();
+                sh.moveTo(cx, cy - 10 * u); sh.lineTo(cx + 8 * u, cy - 6 * u); sh.lineTo(cx + 8 * u, cy + 1 * u);
+                sh.quadTo(cx + 7 * u, cy + 8 * u, cx, cy + 11 * u); sh.quadTo(cx - 7 * u, cy + 8 * u, cx - 8 * u, cy + 1 * u);
+                sh.lineTo(cx - 8 * u, cy - 6 * u); sh.close();
+                c.drawPath(sh, p);
+                c.drawLine(cx - 3.5f * u, cy, cx - 1 * u, cy + 3 * u, p);
+                c.drawLine(cx - 1 * u, cy + 3 * u, cx + 4 * u, cy - 3 * u, p);
+                break;
+            }
+            case T_BOLT: {
+                Path b = new Path();
+                b.moveTo(cx + 3 * u, cy - 10 * u); b.lineTo(cx - 6 * u, cy + 2 * u); b.lineTo(cx, cy + 2 * u);
+                b.lineTo(cx - 3 * u, cy + 10 * u); b.lineTo(cx + 6 * u, cy - 2 * u); b.lineTo(cx, cy - 2 * u); b.close();
+                c.drawPath(b, p);
+                break;
+            }
+            case T_IMAGE: {
+                c.drawRoundRect(new RectF(cx - 10 * u, cy - 8 * u, cx + 10 * u, cy + 8 * u), 3 * u, 3 * u, p);
+                c.drawCircle(cx - 4 * u, cy - 3 * u, 2 * u, p);
+                c.drawLine(cx - 10 * u, cy + 6 * u, cx - 3 * u, cy, p);
+                c.drawLine(cx - 3 * u, cy, cx + 2 * u, cy + 4 * u, p);
+                c.drawLine(cx + 2 * u, cy + 4 * u, cx + 5 * u, cy + 1 * u, p);
+                c.drawLine(cx + 5 * u, cy + 1 * u, cx + 10 * u, cy + 6 * u, p);
+                break;
+            }
+            case T_LOG: {
+                c.drawLine(cx - 8 * u, cy - 7 * u, cx + 8 * u, cy - 7 * u, p);
+                c.drawLine(cx - 8 * u, cy - 2 * u, cx + 4 * u, cy - 2 * u, p);
+                c.drawLine(cx - 8 * u, cy + 3 * u, cx + 8 * u, cy + 3 * u, p);
+                c.drawLine(cx - 8 * u, cy + 8 * u, cx + 2 * u, cy + 8 * u, p);
+                break;
+            }
+            case T_CHECK: {
+                c.drawLine(cx - 8 * u, cy, cx - 3 * u, cy + 6 * u, p);
+                c.drawLine(cx - 3 * u, cy + 6 * u, cx + 8 * u, cy - 6 * u, p);
+                break;
+            }
+            default: {
+                c.drawLine(cx, cy + 8 * u, cx, cy - 8 * u, p);
+                c.drawLine(cx - 6 * u, cy - 2 * u, cx, cy - 8 * u, p);
+                c.drawLine(cx + 6 * u, cy - 2 * u, cx, cy - 8 * u, p);
             }
         }
         p.setShader(null);

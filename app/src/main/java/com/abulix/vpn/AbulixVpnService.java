@@ -67,7 +67,16 @@ public class AbulixVpnService extends VpnService {
         return START_NOT_STICKY;
     }
 
-    private void foreground(String text) {
+    static volatile String selSubUrl = "";   // اشتراکِ کانفیگ فعلی (برای شمارش مصرف محلی هر اشتراک)
+    static volatile long notifPing = -2;   // پینگ هر ۳۰ دقیقه یک‌بار بروز می‌شود
+
+    static String fmtB(long v) {
+        if (v < 1024) return v + " B";
+        if (v < 1048576) return String.format(Locale.US, "%.0f KB", v / 1024.0);
+        return String.format(Locale.US, "%.1f MB", v / 1048576.0);
+    }
+
+    private Notification buildNotif(String text, String big) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -78,9 +87,14 @@ public class AbulixVpnService extends VpnService {
         Intent st = new Intent(this, AbulixVpnService.class).setAction("STOP");
         PendingIntent stop = PendingIntent.getService(this, 1, st, PendingIntent.FLAG_IMMUTABLE);
         b.setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("ابولیکس").setContentText(text)
-                .setContentIntent(open).setOngoing(true)
+                .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
                 .addAction(new Notification.Action.Builder(null, "قطع", stop).build());
-        Notification n = b.build();
+        if (big != null) b.setStyle(new Notification.BigTextStyle().bigText(big));
+        return b.build();
+    }
+
+    private void foreground(String text) {
+        Notification n = buildNotif(text, null);
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
             else startForeground(7, n);
@@ -90,6 +104,18 @@ public class AbulixVpnService extends VpnService {
                 else startForeground(7, n);
             } catch (Throwable t2) { log("foreground: " + t2); }
         }
+    }
+
+    /** اعلان زنده: نام کانفیگ + سرعت لحظه‌ای + پینگ (فقط وقتی صفحه روشن است بروز می‌شود تا باتری نسوزد) */
+    private void updateNotif() {
+        try {
+            Cfg.Node n = Cfg.parse(Store.getS("sel", ""));
+            String name = n == null ? "" : n.name;
+            String speed = "↓ " + fmtB(dnSp) + "/s   ↑ " + fmtB(upSp) + "/s";
+            String ping = notifPing >= 0 ? "   •   پینگ " + notifPing + " ms" : "";
+            Notification nt = buildNotif("● " + name, name + "\n" + speed + ping);
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(7, nt);
+        } catch (Throwable ignored) { }
     }
 
     private boolean portOpen() {
@@ -226,6 +252,12 @@ public class AbulixVpnService extends VpnService {
             Cfg.Node n = Cfg.parse(Store.getS("sel", ""));
             if (n == null) throw new Exception("کانفیگ معتبری انتخاب نشده");
             synchronized (LOG) { LOG.clear(); }
+            try {
+                String sl = Store.getS("sel", ""); String su = "";
+                org.json.JSONArray cf = Store.getA("cfgs");
+                for (int i = 0; i < cf.length(); i++) if (cf.getJSONObject(i).optString("link").equals(sl)) { su = cf.getJSONObject(i).optString("sub"); break; }
+                selSubUrl = su;
+            } catch (Throwable ignored) { selSubUrl = ""; }
             n.addr = Net.resolve(n.host);
             launchCore(n);
             if (stopping) return;
@@ -234,7 +266,7 @@ public class AbulixVpnService extends VpnService {
             if (tun == null) throw new Exception("مجوز VPN داده نشد");
             startHev();
 
-            sUp = 0; sDn = 0; upSp = 0; dnSp = 0;
+            sUp = 0; sDn = 0; upSp = 0; dnSp = 0; notifPing = -2;
             java.util.Arrays.fill(hUp, 0); java.util.Arrays.fill(hDn, 0);
             state = 2;
             foreground("متصل به " + n.name);
@@ -283,7 +315,8 @@ public class AbulixVpnService extends VpnService {
         if (!day.equals(Store.getS("day", ""))) { Store.putS("day", day); Store.putL("dayUp", 0); Store.putL("dayDn", 0); }
         PowerManager pm = null;
         try { pm = (PowerManager) getSystemService(POWER_SERVICE); } catch (Throwable ignored) { }
-        long lastT = SystemClock.elapsedRealtime(), lastFlush = lastT, lastBusy = lastT;
+        long lastT = SystemClock.elapsedRealtime(), lastFlush = lastT, lastBusy = lastT, lastPing = lastT - 25 * 60_000L;   // اولین پینگ حدود ۵ دقیقه بعد از اتصال
+        int nTick = 0;
         final int idleMin = Store.getI("idleMin", 0);
         while (state == 2 && !stopping && gen == myGen) {
             boolean on = true;
@@ -315,6 +348,11 @@ public class AbulixVpnService extends VpnService {
                 System.arraycopy(hUp, 1, hUp, 0, 59); System.arraycopy(hDn, 1, hDn, 0, 59);
                 hUp[59] = upSp; hDn[59] = dnSp;
             }
+            if (on && (++nTick % 2 == 0)) updateNotif();
+            if (now - lastPing >= 30 * 60_000L) {   // هر ۳۰ دقیقه یک‌بار پینگ را بروز کن (بی‌صدا)
+                lastPing = now;
+                new Thread(() -> { try { notifPing = Net.ping(); } catch (Throwable ignored) { } }, "abulix-ping").start();
+            }
             if (now - lastFlush >= 15000) { flushTotals(accU, accD); accU = 0; accD = 0; lastFlush = now; }
         }
         flushTotals(accU, accD);
@@ -323,6 +361,8 @@ public class AbulixVpnService extends VpnService {
     private void flushTotals(long u, long d) {
         if (u == 0 && d == 0) return;
         Store.putL("totUp", Store.getL("totUp", 0) + u); Store.putL("totDn", Store.getL("totDn", 0) + d);
+        String su = selSubUrl;
+        if (!su.isEmpty()) Store.putL("subLoc:" + su, Store.getL("subLoc:" + su, 0) + u + d);
         Store.putL("dayUp", Store.getL("dayUp", 0) + u); Store.putL("dayDn", Store.getL("dayDn", 0) + d);
     }
 

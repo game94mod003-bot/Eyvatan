@@ -235,6 +235,29 @@ final class Cfg {
             + "adroll.com zedo.com revcontent.com mgid.com popads.net propellerads.com exoclick.com trafficjunky.com juicyads.com clickadu.com hilltopads.net adsterra.com "
             + "ad.xiaomi.com api.ad.xiaomi.com sdkconfig.ad.xiaomi.com adx.ads.oppomobile.com samsungads.com yektanet.com tapsell.ir adivery.com mediaad.org adad.ir "
             + "tapligh.com clickyab.com sabavision.com adro.co pushe.co monetag.com";
+    /** مسدودسازی قوی: شبکه‌های تبلیغاتی بیشتر + الگوهای نام (مثل ads. و tracker.) */
+    static final String PRO_W = "adsafeprotected.com moatads.com serving-sys.com adtechus.com adtech.de advertising.amazon amazon-adsystem.com a-ads.com ad-delivery.net adbrite.com adbureau.net "
+            + "adcash.com adentifi.com adgrx.com adhigh.net admixer.net adscale.de adskeeper.com adspirit.de adtelligent.com adtng.com advertserve.com adzerk.net bidtheatre.com "
+            + "bluekai.com bounceexchange.com brightcove-ads.com clickbooth.com cloudfront-labs.amazonaws.com contextweb.com conversantmedia.com cpmstar.com crwdcntrl.net "
+            + "demdex.net districtm.io dotomi.com doubleverify.com eyeota.net getclicky.com gumgum.com imrworldwide.com indexww.com intentiq.com krxd.net lijit.com "
+            + "lkqd.net mathtag.com media6degrees.com mediavine.com mookie1.com narrative.io nr-data.net onetag-sys.com openx.com optimizely.com pubmatic.com "
+            + "quantcount.com revcontent.net rlcdn.com rfihub.com sharethrough.com simpli.fi smartadserver.com sovrn.com spotxchange.com stackadapt.com taboola.com "
+            + "teads.tv tidaltv.com tribalfusion.com turn.com undertone.com yieldlab.net yieldmo.com zemanta.com adsymptotic.com 2mdn.net atdmt.com "
+            + "ads.google.com adservice.google.ir pagead.l.google.com googleadapis.l.google.com partner.googleadservices.com ads-twitter.com ads.linkedin.com ads.pinterest.com "
+            + "ads.reddit.com ads.snapchat.com ads.yahoo.com adtago.s3.amazonaws.com analyticsengine.s3.amazonaws.com advice-ads.s3.amazonaws.com "
+            + "iads.apple.com metrics.apple.com notify.bugsnag.com sessions.bugsnag.com api.mixpanel.com decide.mixpanel.com cdn.mxpnl.com api.amplitude.com "
+            + "events.appsflyer.com t.appsflyer.com impression.appsflyer.com app.adjust.com s.adjust.com gdpr.adjust.com ssrv.adjust.com wzrkt.com clevertap-prod.com "
+            + "ads.mopub.com ads.inmobi.com ads.vungle.com ads.unity3d.com config.unityads.unity3d.com auth.unityads.unity3d.com adserver.unityads.unity3d.com "
+            + "ads.applovin.com rt.applovin.com d.applovin.com a.applovin.com ms.applovin.com prod-a.applovin.com ads.admob.com googleads.g.doubleclick.net "
+            + "securepubads.g.doubleclick.net static.doubleclick.net m.doubleclick.net mediavisor.doubleclick.net ad.doubleclick.net "
+            + "yandexadexchange.net an.yandex.ru adfox.yandex.ru awaps.yandex.net bs.yandex.ru yabs.yandex.ru adfstat.yandex.ru "
+            + "ads.bing.com a.ads.bing.com mobileads.google.com tpc.googlesyndication.com adclick.g.doubleclick.net "
+            + "tapsell.ir adivery.com yektanet.com ads.yektanet.com cdn.yektanet.com adro.co mediaad.org chavoosh.ir clickyab.com tapligh.com adad.ir tagmanager.ir";
+    static final String[] PRO_RX = {"regexp:^(ads?|adserv(er|ers|ice|ices)|adsystem|adtech|adx|adm|banners?|trackers?|tracking|telemetry|metrics|analytics?|pixels?|beacons?|stats?|smetrics|log|logs)[0-9-]*\\.[a-z0-9-]+\\.",
+            "regexp:(^|\\.)(doubleclick|googlesyndication|googleadservices|adnxs|adsrvr|adform|criteo|taboola|outbrain|pubmatic|rubiconproject|openx)\\.",
+            "regexp:^(pagead|googleads|partnerad|adsense)[0-9]*\\."};
+    static boolean pro() { return Store.getB("adblockPro", true); }
+
     /** ردیاب‌ها و آمارگیرها */
     static final String TRACK_W = "google-analytics.com analytics.google.com googletagmanager.com googletagservices.com app-measurement.com stats.g.doubleclick.net "
             + "crashlytics.com firebase-settings.crashlytics.com bat.bing.com clarity.ms scorecardresearch.com quantserve.com hotjar.com hotjar.io amplitude.com mixpanel.com "
@@ -397,7 +420,11 @@ final class Cfg {
         JSONArray rules = new JSONArray();
         if (!test) {
             rules.put(new JSONObject().put("type", "field").put("ip", split(String.join(",", PRIVATE))).put("outboundTag", "direct"));
-            if (Store.getB("blockAds", true)) {
+            if (pro()) {
+                rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", words(PRO_W))).put("outboundTag", "block"));
+                rules.put(new JSONObject().put("type", "field").put("domain", plain(PRO_RX)).put("outboundTag", "block"));
+            }
+            if (Store.getB("blockAds", true) || pro()) {
                 rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", words(ADS_W))).put("outboundTag", "block"));
                 if (geo()) rules.put(new JSONObject().put("type", "field").put("domain", arr("geosite:category-ads-all")).put("outboundTag", "block"));
             }
@@ -417,7 +444,7 @@ final class Cfg {
 
         JSONObject inbound = new JSONObject().put("tag", "socks").put("listen", "127.0.0.1").put("port", port)
                 .put("protocol", "socks").put("settings", new JSONObject().put("udp", true).put("auth", "noauth"));
-        boolean needSniff = Store.getB("directIr", true) || Store.getB("blockAds", true) || Store.getB("blockTrackers", true) || saver() || Store.getB("blockUpdates", false);
+        boolean needSniff = pro() || Store.getB("directIr", true) || Store.getB("blockAds", true) || Store.getB("blockTrackers", true) || saver() || Store.getB("blockUpdates", false);
         if (!test && needSniff) inbound.put("sniffing", new JSONObject().put("enabled", true).put("routeOnly", true).put("destOverride", arr("http", "tls")));
 
         // سیاست سرعت: بافر بزرگ‌تر (قبلاً ۴ کیلوبایت بود و سرعت را خفه می‌کرد) و صبر بیشتر برای شبکه‌های کند
@@ -497,7 +524,11 @@ final class Cfg {
         if (!test) {
             rules.put(new JSONObject().put("action", "sniff"));
             rules.put(new JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"));
-            if (Store.getB("blockAds", true)) rules.put(new JSONObject().put("domain_suffix", plain(words(ADS_W))).put("action", "reject"));
+            if (pro()) {
+                rules.put(new JSONObject().put("domain_suffix", plain(words(PRO_W))).put("action", "reject"));
+                rules.put(new JSONObject().put("domain_regex", arr("^(ads?|adserv(er|ers|ice|ices)|adsystem|adtech|adx|banners?|trackers?|tracking|telemetry|metrics|analytics?|pixels?|beacons?)[0-9-]*\\.[a-z0-9-]+\\.")).put("action", "reject"));
+            }
+            if (Store.getB("blockAds", true) || pro()) rules.put(new JSONObject().put("domain_suffix", plain(words(ADS_W))).put("action", "reject"));
             if (Store.getB("blockTrackers", true)) rules.put(new JSONObject().put("domain_suffix", plain(words(TRACK_W))).put("action", "reject"));
             if (saver() || Store.getB("blockUpdates", false)) rules.put(new JSONObject().put("domain_suffix", plain(words(UPD_W))).put("action", "reject"));
             if (Store.getB("directIr", true)) rules.put(new JSONObject().put("domain_suffix", plain(IR)).put("action", "route").put("outbound", "direct"));

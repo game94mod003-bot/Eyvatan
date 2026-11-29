@@ -15,6 +15,7 @@ public class App extends Application {
     @Override public void onCreate() {
         super.onCreate();
         Store.init(this);
+        Store.migrate();
         final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
         final android.content.Context ctx = getApplicationContext();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
@@ -28,6 +29,21 @@ public class App extends Application {
             // خطای ترد پس‌زمینه برنامه را نمی‌بندد
             if (t != android.os.Looper.getMainLooper().getThread()) { AbulixVpnService.log("bg error: " + e); return; }
             if (old != null) old.uncaughtException(t, e);
+        });
+        // خطای کوچک داخل یک کلیک/تایمر برنامه را نمی‌بندد (خطاهای ساخت صفحه/Activity همچنان گزارش می‌شوند)
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            int swallowed = 0; long t0 = System.currentTimeMillis();
+            while (true) {
+                try { android.os.Looper.loop(); return; }
+                catch (Throwable t) {
+                    String st = android.util.Log.getStackTraceString(t);
+                    boolean lifecycle = st.contains("performCreate") || st.contains("handleLaunchActivity") || st.contains("handleBindApplication")
+                            || st.contains("ActivityThread.performResume") || st.contains("onCreate(") || st.contains("OutOfMemoryError");
+                    if (System.currentTimeMillis() - t0 > 10_000) { swallowed = 0; t0 = System.currentTimeMillis(); }
+                    if (lifecycle || ++swallowed > 8) { if (t instanceof RuntimeException) throw (RuntimeException) t; if (t instanceof Error) throw (Error) t; throw new RuntimeException(t); }
+                    Diag.e("ignored: " + t);
+                }
+            }
         });
     }
 }
