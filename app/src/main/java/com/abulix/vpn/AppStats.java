@@ -1,15 +1,10 @@
 package com.abulix.vpn;
 
-import android.app.AppOpsManager;
-import android.app.usage.NetworkStats;
-import android.app.usage.NetworkStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.net.ConnectivityManager;
-import android.net.Uri;
+import android.net.TrafficStats;
 import android.os.Process;
-import android.provider.Settings;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -19,9 +14,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * مصرف هر برنامه از روی آمار شبکه‌ی خود اندروید (NetworkStatsManager).
- * اندروید ترافیک برنامه‌هایی را که از VPN رد می‌شوند به خود همان برنامه نسبت می‌دهد؛ پس بدون root می‌شود فهمید
- * «الان کدام برنامه دارد از کانفیگ استفاده می‌کند». نیاز به مجوز «دسترسی به آمار مصرف» دارد که کاربر در تنظیمات می‌دهد.
+ * مصرف هر برنامه از شمارنده‌های خود اندروید (TrafficStats) — بدون هیچ مجوز اضافه‌ای.
+ * (مجوز «دسترسی به آمار مصرف» عمداً حذف شد تا اندروید/Play Protect حساسیت نشان ندهد.)
  */
 final class AppStats {
     static final class Row {
@@ -31,36 +25,17 @@ final class AppStats {
         boolean active;
     }
 
-    private static final long DAY = 24L * 3600 * 1000;
     private static volatile Map<Integer, long[]> base = new HashMap<>();
     private static volatile Map<Integer, long[]> prev = new HashMap<>();
     private static final Map<Integer, Long> lastAct = new java.util.concurrent.ConcurrentHashMap<>();
     private static volatile long startMs = 0;
     private static volatile boolean baseOk = false;
+    private static volatile boolean trafficOk = false;
+    private static volatile Set<Integer> uidCache = null;
     static volatile List<Row> rows = new ArrayList<>();
     static volatile int version = 0;
     static volatile long lastRefresh = 0;
     private static volatile boolean busy = false;
-
-    static boolean granted(Context c) {
-        try {
-            AppOpsManager a = (AppOpsManager) c.getSystemService(Context.APP_OPS_SERVICE);
-            int m = a.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.getPackageName());
-            return m == AppOpsManager.MODE_ALLOWED;
-        } catch (Throwable t) { return false; }
-    }
-
-    static void openSettings(android.app.Activity a) {
-        try {
-            a.startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:" + a.getPackageName())));
-        } catch (Throwable t) {
-            try { a.startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); } catch (Throwable ignored) { }
-        }
-    }
-
-    // ---------- روش اول: بدون هیچ مجوزی (TrafficStats) ----------
-    private static volatile boolean trafficOk = false;
-    private static volatile Set<Integer> uidCache = null;
 
     private static Set<Integer> uids(Context c) {
         Set<Integer> u = uidCache;
@@ -75,13 +50,13 @@ final class AppStats {
         return u;
     }
 
-    private static Map<Integer, long[]> readTraffic(Context c) {
+    private static Map<Integer, long[]> read(Context c) {
         try {
             Map<Integer, long[]> m = new HashMap<>();
             long sum = 0;
             for (int uid : uids(c)) {
-                long rx = android.net.TrafficStats.getUidRxBytes(uid), tx = android.net.TrafficStats.getUidTxBytes(uid);
-                if (rx == android.net.TrafficStats.UNSUPPORTED || tx == android.net.TrafficStats.UNSUPPORTED) continue;
+                long rx = TrafficStats.getUidRxBytes(uid), tx = TrafficStats.getUidTxBytes(uid);
+                if (rx == TrafficStats.UNSUPPORTED || tx == TrafficStats.UNSUPPORTED) continue;
                 m.put(uid, new long[]{rx, tx});
                 sum += rx + tx;
             }
@@ -91,59 +66,15 @@ final class AppStats {
         } catch (Throwable t) { return null; }
     }
 
-    /** آیا آمار هر برنامه در دسترس است؟ (بدون مجوز، یا با مجوز «دسترسی به آمار مصرف») */
-    static boolean available(Context c) {
-        if (trafficOk) return true;
-        if (readTraffic(c) != null) return true;
-        return granted(c);
-    }
+    /** آیا این گوشی آمار هر برنامه را می‌دهد؟ */
+    static boolean available(Context c) { return trafficOk || read(c) != null; }
 
-    /** مجموع بایت‌های هر UID (دریافت، ارسال)؛ null اگر آمار در دسترس نباشد */
-    private static Map<Integer, long[]> read(Context c) {
-        Map<Integer, long[]> t = readTraffic(c);
-        if (t != null) return t;
-        if (!granted(c)) return null;
-        return readNetStats(c);
-    }
-
-    private static Map<Integer, long[]> readNetStats(Context c) {
-        try {
-            NetworkStatsManager nsm = (NetworkStatsManager) c.getSystemService(Context.NETWORK_STATS_SERVICE);
-            if (nsm == null) return null;
-            long end = System.currentTimeMillis() + DAY;      // آینده‌ی دور: همه‌ی باکت‌ها کامل حساب شوند (بدون نسبت‌گیری)
-            long start = startMs - 6 * 3600 * 1000L;         // ثابت در طول اتصال
-            Map<Integer, long[]> m = new HashMap<>();
-            int[] types = {ConnectivityManager.TYPE_WIFI, ConnectivityManager.TYPE_MOBILE};
-            boolean any = false;
-            for (int type : types) {
-                NetworkStats ns = null;
-                try {
-                    ns = nsm.querySummary(type, null, start, end);
-                    NetworkStats.Bucket b = new NetworkStats.Bucket();
-                    while (ns.hasNextBucket()) {
-                        ns.getNextBucket(b);
-                        if (b.getTag() != NetworkStats.Bucket.TAG_NONE) continue;
-                        long[] v = m.get(b.getUid());
-                        if (v == null) { v = new long[2]; m.put(b.getUid(), v); }
-                        v[0] += b.getRxBytes(); v[1] += b.getTxBytes();
-                    }
-                    any = true;
-                } catch (SecurityException se) {
-                    return null;
-                } catch (Throwable ignored) {
-                } finally { if (ns != null) { try { ns.close(); } catch (Throwable ignored) { } } }
-            }
-            return any ? m : null;
-        } catch (Throwable t) { return null; }
-    }
-
-    /** شروع یک اتصال: مصرف فعلی را مبنا قرار می‌دهیم */
     static void begin(Context c) {
         try {
             startMs = System.currentTimeMillis();
             lastAct.clear();
             rows = new ArrayList<>();
-            Map<Integer, long[]> m = available(c) ? read(c) : null;
+            Map<Integer, long[]> m = read(c);
             baseOk = m != null;
             base = m == null ? new HashMap<Integer, long[]>() : m;
             prev = copy(base);
@@ -204,7 +135,6 @@ final class AppStats {
     static void reset() { startMs = 0; baseOk = false; base = new HashMap<>(); prev = new HashMap<>(); rows = new ArrayList<>(); lastAct.clear(); version++; }
 
     // ---------------- مسدود (تا پایان این اتصال) و مستقیم (دائمی) ----------------
-    /** برنامه‌هایی که تا پایان همین اتصال از تونل خارج شده‌اند */
     static final Set<String> blocked = Collections.synchronizedSet(new HashSet<String>());
 
     static Set<String> directSet() {
@@ -214,7 +144,6 @@ final class AppStats {
     }
     static void saveDirect(Set<String> s) { Store.putS("directApps", android.text.TextUtils.join("\n", s)); }
 
-    /** همه‌ی برنامه‌هایی که الان نباید تونل شوند */
     static Set<String> excluded() {
         Set<String> s = directSet();
         synchronized (blocked) { s.addAll(blocked); }

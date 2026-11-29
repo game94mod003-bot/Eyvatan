@@ -417,12 +417,13 @@ final class Cfg {
 
         JSONObject inbound = new JSONObject().put("tag", "socks").put("listen", "127.0.0.1").put("port", port)
                 .put("protocol", "socks").put("settings", new JSONObject().put("udp", true).put("auth", "noauth"));
-        if (!test) inbound.put("sniffing", new JSONObject().put("enabled", true).put("routeOnly", true).put("destOverride", arr("http", "tls")));
+        boolean needSniff = Store.getB("directIr", true) || Store.getB("blockAds", true) || Store.getB("blockTrackers", true) || saver() || Store.getB("blockUpdates", false);
+        if (!test && needSniff) inbound.put("sniffing", new JSONObject().put("enabled", true).put("routeOnly", true).put("destOverride", arr("http", "tls")));
 
         // سیاست سرعت: بافر بزرگ‌تر (قبلاً ۴ کیلوبایت بود و سرعت را خفه می‌کرد) و صبر بیشتر برای شبکه‌های کند
-        JSONObject lvl = new JSONObject().put("handshake", 8).put("connIdle", 120).put("uplinkOnly", 2).put("downlinkOnly", 2).put("bufferSize", 128);
+        JSONObject lvl = new JSONObject().put("handshake", 8).put("connIdle", 120).put("uplinkOnly", 2).put("downlinkOnly", 2).put("bufferSize", 512);
         return new JSONObject()
-                .put("log", new JSONObject().put("loglevel", "warning"))
+                .put("log", new JSONObject().put("loglevel", "error"))
                 .put("dns", new JSONObject().put("servers", arr("1.1.1.1", "8.8.8.8")).put("queryStrategy", "UseIPv4"))
                 .put("policy", new JSONObject().put("levels", new JSONObject().put("0", lvl)))
                 .put("inbounds", arr(inbound))
@@ -504,7 +505,7 @@ final class Cfg {
         }
 
         return new JSONObject()
-                .put("log", new JSONObject().put("level", "warn"))
+                .put("log", new JSONObject().put("level", "error"))
                 .put("inbounds", arr(new JSONObject().put("type", "socks").put("tag", "in").put("listen", "127.0.0.1").put("listen_port", port)))
                 .put("outbounds", arr(o, new JSONObject().put("type", "direct").put("tag", "direct")))
                 .put("route", new JSONObject().put("rules", rules).put("final", "proxy"));

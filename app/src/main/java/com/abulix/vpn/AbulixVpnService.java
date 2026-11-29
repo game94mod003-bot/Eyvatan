@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
@@ -79,7 +80,16 @@ public class AbulixVpnService extends VpnService {
         b.setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("ابولیکس").setContentText(text)
                 .setContentIntent(open).setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, "قطع", stop).build());
-        startForeground(7, b.build());
+        Notification n = b.build();
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
+            else startForeground(7, n);
+        } catch (Throwable t1) {
+            try {
+                if (Build.VERSION.SDK_INT >= 34) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                else startForeground(7, n);
+            } catch (Throwable t2) { log("foreground: " + t2); }
+        }
     }
 
     private boolean portOpen() {
@@ -134,6 +144,7 @@ public class AbulixVpnService extends VpnService {
                     ? new ProcessBuilder(lib, "run", "-c", cfg.getPath(), "-D", getFilesDir().getPath())
                     : new ProcessBuilder(lib, "run", "-c", cfg.getPath());
             pb.environment().put("XRAY_LOCATION_ASSET", getFilesDir().getPath());
+            pb.environment().put("GOGC", "200");   // کمتر زباله‌روبی = CPU کمتر و سرعت بیشتر
             pb.redirectErrorStream(true);
             proc = pb.start();
             final Process p = proc;
@@ -170,7 +181,7 @@ public class AbulixVpnService extends VpnService {
     }
 
     private ParcelFileDescriptor buildTun() throws Exception {
-        Builder bd = new Builder().setSession("Abulix").setMtu(1500).addAddress("26.26.26.1", 30).addRoute("0.0.0.0", 0)
+        Builder bd = new Builder().setSession("Abulix").setMtu(mtu()).addAddress("26.26.26.1", 30).addRoute("0.0.0.0", 0)
                 .addDnsServer(Store.getS("dns", "1.1.1.1")).addDnsServer("8.8.8.8");
         Set<String> ex = AppStats.excluded();                       // مسدود (این اتصال) + مستقیم (دائمی)
         List<String> sel = new ArrayList<>();
@@ -192,9 +203,13 @@ public class AbulixVpnService extends VpnService {
         return bd.establish();
     }
 
+    /** MTU تونل: بزرگ‌تر = بسته‌ی کمتر = سرعت بیشتر (ترافیک وب از داخل تونل به‌صورت جریان می‌رود، پس مشکلی برای مسیر واقعی ندارد) */
+    private static int mtu() { int v = Store.getI("mtu", 4000); return v < 1280 ? 1500 : Math.min(v, 9000); }
+
     private void startHev() throws Exception {
         File yml = new File(getFilesDir(), "hev.yml");
-        String y = "tunnel:\n  mtu: 1500\n  ipv4: 26.26.26.1\nsocks5:\n  port: " + Cfg.SOCKS + "\n  address: 127.0.0.1\n  udp: 'udp'\n";
+        String y = "tunnel:\n  mtu: " + mtu() + "\n  ipv4: 26.26.26.1\nsocks5:\n  port: " + Cfg.SOCKS + "\n  address: 127.0.0.1\n  udp: 'udp'\n"
+                + "misc:\n  task-stack-size: 86016\n  tcp-buffer-size: 65536\n  connect-timeout: 8000\n  limit-nofile: 65535\n";
         try (FileOutputStream o = new FileOutputStream(yml)) { o.write(y.getBytes("UTF-8")); }
         TProxyService.TProxyStartService(yml.getPath(), tun.getFd());
         hevOn = true;

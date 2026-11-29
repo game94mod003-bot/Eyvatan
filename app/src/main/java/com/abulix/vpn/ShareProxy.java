@@ -163,6 +163,7 @@ final class ShareProxy {
     private static Socket openUpstream(String host, int p) {
         Socket u = new Socket(Net.socks());
         try {
+            try { u.setReceiveBufferSize(262144); u.setSendBufferSize(262144); } catch (Exception ignored) { }
             u.connect(InetSocketAddress.createUnresolved(host, p), 15000);
             u.setTcpNoDelay(true);
             return u;
@@ -178,6 +179,7 @@ final class ShareProxy {
         Socket up = null;
         try {
             c.setTcpNoDelay(true); c.setSoTimeout(15000);
+            try { c.setReceiveBufferSize(262144); c.setSendBufferSize(262144); } catch (Exception ignored) { }
             BufferedInputStream in = new BufferedInputStream(c.getInputStream(), 8192);
             OutputStream out = c.getOutputStream();
             int b = in.read();
@@ -292,15 +294,15 @@ final class ShareProxy {
         ex.execute(() -> {
             try {
                 OutputStream uo = u.getOutputStream();
-                byte[] buf = new byte[16384]; int r;
-                while ((r = cin.read(buf)) > 0) { uo.write(buf, 0, r); uo.flush(); addBytes(cl, true, r); }
+                byte[] buf = new byte[65536]; int r;
+                while ((r = cin.read(buf)) > 0) { uo.write(buf, 0, r); addBytes(cl, true, r); }
                 try { u.shutdownOutput(); } catch (Exception ignored) { }
             } catch (Throwable ignored) { }
         });
         try {
             InputStream ui = u.getInputStream();
-            byte[] buf = new byte[16384]; int r;
-            while ((r = ui.read(buf)) > 0) { cout.write(buf, 0, r); cout.flush(); addBytes(cl, false, r); }
+            byte[] buf = new byte[65536]; int r;
+            while ((r = ui.read(buf)) > 0) { cout.write(buf, 0, r); addBytes(cl, false, r); }
         } catch (Throwable ignored) { }
     }
 }

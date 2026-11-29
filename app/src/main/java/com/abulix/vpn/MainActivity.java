@@ -230,7 +230,11 @@ public class MainActivity extends Activity {
         s.setThumbTintList(new ColorStateList(st, new int[]{Th.a1(), 0xFFB0B8D0}));
         s.setTrackTintList(new ColorStateList(st, new int[]{(Th.a1() & 0xFFFFFF) | 0x66000000, 0x44FFFFFF}));
         s.setPadding(0, dp(8), 0, dp(8));
-        s.setOnCheckedChangeListener((v, on) -> { Store.putB(key, on); if (onCh != null) onCh.run(); });
+        s.setOnCheckedChangeListener((v, on) -> {
+            Store.putB(key, on);
+            if (Th.anim()) { v.setScaleX(0.96f); v.setScaleY(0.96f); v.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(new android.view.animation.OvershootInterpolator(3f)).start(); }
+            if (onCh != null) onCh.run();
+        });
         return s;
     }
 
@@ -250,6 +254,13 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         root.addView(col, new FrameLayout.LayoutParams(-1, -1));
+        if (Build.VERSION.SDK_INT >= 35) {   // اندروید ۱۵+: برنامه زیر نوار وضعیت/ناوبری کشیده می‌شود؛ فاصله‌ی لازم را می‌دهیم
+            col.setOnApplyWindowInsetsListener((v, in) -> {
+                android.graphics.Insets i = in.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                v.setPadding(i.left, i.top, i.right, i.bottom);
+                return android.view.WindowInsets.CONSUMED;
+            });
+        }
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -287,6 +298,7 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(Th.bg2());
         setContentView(root);
         showTab(tab);
+        if (Th.anim()) { root.setAlpha(0f); root.setScaleX(1.04f); root.setScaleY(1.04f); root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(480).start(); }
     }
 
     private String ver() {
@@ -304,7 +316,7 @@ public class MainActivity extends Activity {
             t.setBackground(on ? shape(0x22FFFFFF, 0, 14) : null);
         }
         content.removeAllViews();
-        cb = null; tStatus = null; tDn = null; usageBox = null; proxyRefresh = null; perAppSw = null; tcpViews.clear();
+        cb = null; tStatus = null; tDn = null; usageBox = null; proxyRefresh = null; perAppSw = null; tcpViews.clear(); lastNum.clear();
         View page;
         switch (i) {
             case 1: page = subsPage(); break;
@@ -323,6 +335,23 @@ public class MainActivity extends Activity {
     }
 
     // ===================== HOME =====================
+    private final Map<TextView, Long> lastNum = new HashMap<>();
+
+    /** عدد میلی‌ثانیه با انیمیشن شمارش از صفر + ضربه‌ی کوچک */
+    private void showMs(final TextView t, long v) {
+        Long old = lastNum.get(t);
+        if (old != null && old == v) return;
+        lastNum.put(t, v);
+        t.setTextColor(msColor(v));
+        if (!Th.anim()) { t.setText(v + " ms"); return; }
+        android.animation.ValueAnimator va = android.animation.ValueAnimator.ofInt(0, (int) v);
+        va.setDuration(500);
+        va.addUpdateListener(an -> t.setText(an.getAnimatedValue() + " ms"));
+        va.start();
+        t.setScaleX(1.3f); t.setScaleY(1.3f);
+        t.animate().scaleX(1f).scaleY(1f).setDuration(420).setInterpolator(new android.view.animation.OvershootInterpolator(2.5f)).start();
+    }
+
     private LinearLayout stat(String title, TextView val) {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -341,6 +370,7 @@ public class MainActivity extends Activity {
             onConnectClick();
         });
         in.addView(cb, new LinearLayout.LayoutParams(-2, -2));
+        if (Th.anim()) { cb.setScaleX(0.55f); cb.setScaleY(0.55f); cb.animate().scaleX(1f).scaleY(1f).setStartDelay(120).setDuration(650).setInterpolator(new android.view.animation.OvershootInterpolator(2.2f)).start(); }
         tStatus = tv("", 18, TXT, true); tStatus.setGravity(Gravity.CENTER);
         in.addView(tStatus, lp(-1, -2, 0, 0, 0, 0, 2));
         tNode = tv("", 13, MUTED, false); tNode.setGravity(Gravity.CENTER);
@@ -395,7 +425,7 @@ public class MainActivity extends Activity {
 
     /** اتصال هوشمند: قبل از وصل شدن، سریع‌ترین کانفیگ همان اشتراک را پیدا می‌کند (نتیجه‌ی تست ۲۰ دقیقه معتبر است) */
     private void smartThenConnect(final Runnable go) {
-        if (!Store.getB("smart", true)) { go.run(); return; }
+        if (!Store.getB("smart", false)) { go.run(); return; }   // فقط اگر کاربر خودش روشن کرده باشد؛ هیچ‌وقت کانفیگ انتخابی را بدون اجازه عوض نمی‌کنیم
         final String sel = Store.getS("sel", "");
         final List<String> cands = new ArrayList<>();
         try {
@@ -483,10 +513,10 @@ public class MainActivity extends Activity {
                     : bad ? "به نظر می‌رسد اینترنت از این کانفیگ رد نمی‌شود؛ یک کانفیگ دیگر انتخاب کن (تب اشتراک ← ⚡)." : nodeName());
             tNode.setTextColor(st == 3 || bad ? 0xFFFF9B9B : MUTED);
             long p = pingMs, q = pingT;
-            tPing.setText(st != 2 ? "—" : p == -3 ? "…" : p < 0 ? "ناموفق" : p + " ms");
-            tPingT.setText(st != 2 ? "—" : q == -3 ? "…" : q < 0 ? "ناموفق" : q + " ms");
-            if (st == 2 && p >= 0) tPing.setTextColor(msColor(p));
-            if (st == 2 && q >= 0) tPingT.setTextColor(msColor(q));
+            if (st == 2 && p >= 0) showMs(tPing, p);
+            else { lastNum.remove(tPing); tPing.setText(st != 2 ? "—" : p == -1 ? "ناموفق" : "…"); tPing.setTextColor(Th.a1()); }
+            if (st == 2 && q >= 0) showMs(tPingT, q);
+            else { lastNum.remove(tPingT); tPingT.setText(st != 2 ? "—" : q == -1 ? "ناموفق" : "…"); tPingT.setTextColor(Th.a2()); }
             String[] ip = ipi;
             String ipt = st != 2 ? "IP خروجی: —" : ip != null ? "IP خروجی: " + ip[0] + "   " + Net.flag(ip[2]) + " " + ip[1]
                     : testing ? "IP خروجی: در حال دریافت…" : "IP خروجی: ناموفق";
@@ -1138,7 +1168,9 @@ public class MainActivity extends Activity {
 
         // ---- اتصال
         LinearLayout c = section("اتصال و سرعت", "با اتصال بعدی اعمال می‌شود");
-        c.addView(sw("اتصال هوشمند: قبل از وصل شدن، سریع‌ترین کانفیگ همان اشتراک انتخاب شود", "", "smart", true, null));
+        c.addView(sw("اتصال هوشمند (اختیاری): قبل از وصل شدن، به‌جای کانفیگ انتخابی من، سریع‌ترین کانفیگ همان اشتراک را بگذار", "", "smart", false, null));
+        c.addView(tv("خاموش = همیشه به همان کانفیگی که خودت انتخاب کرده‌ای وصل می‌شود.", 11, MUTED, false));
+        c.addView(choice("MTU تونل (بزرگ‌تر = سریع‌تر)", "mtu", new String[]{"۱۵۰۰ (امن)", "۴۰۰۰ (پیشنهادی)", "۸۵۰۰ (حداکثر سرعت)"}, new int[]{1500, 4000, 8500}, 4000), lp(-1, -2, 0, 6, 0, 0, 0));
         c.addView(sw("سایت‌های ایرانی (.ir و سرویس‌های داخلی) مستقیم باشند؛ اصلاً از فیلترشکن رد نشوند", "", "directIr", true, null));
         c.addView(choice("قطع خودکار وقتی صفحه خاموش و بی‌مصرف است", "idleMin", new String[]{"خاموش", "۵ دقیقه", "۱۵ دقیقه", "۳۰ دقیقه", "۶۰ دقیقه"}, new int[]{0, 5, 15, 30, 60}, 0), lp(-1, -2, 0, 6, 0, 0, 0));
         final String[] dns = {"1.1.1.1", "1.1.1.2", "8.8.8.8", "9.9.9.9", "94.140.14.14", "208.67.222.222", "178.22.122.100"};
@@ -1176,6 +1208,13 @@ public class MainActivity extends Activity {
         in.addView(u);
 
         // ---- ابزار
+        LinearLayout g = section("اندروید هشدار می‌دهد؟ (راهنمای نصب)", null);
+        g.addView(tv("• پیام «Play Protect این برنامه را قبلاً ندیده / برای بررسی امنیتی بفرست» حکم ویروس نیست؛ یعنی برنامه تازه است و از گوگل‌پلی نصب نشده. «Scan app» یا «ارسال این بار» را بزن تا برود.\n"
+                + "• ابولیکس مجوزهای حساس (پیامک، دسترسی‌پذیری، خواندن اعلان‌ها) ندارد؛ فقط اینترنت، VPN و اعلان.\n"
+                + "• اگر نوشت «برای نسخه‌ی قدیمی اندروید ساخته شده»: این نسخه برای اندروید ۱۵ ساخته شده و این پیام نباید بیاید.\n"
+                + "• همیشه از یک لینک ثابت دانلود کن و برنامه را همیشه از روی نسخه‌ی قبلی آپدیت کن (پاک و نصب دوباره، امضا و شناخته‌شدن را بی‌اثر نمی‌کند ولی عوض کردن کلید می‌کند).", 12, TXT, false), lp(-1, -2, 0, 6, 0, 0, 0));
+        in.addView(g);
+
         LinearLayout l = section("ابزار و اطلاعات", null);
         l.addView(tv(componentStatus(), 12, TXT, false), lp(-1, -2, 0, 4, 0, 0, 8));
         LinearLayout r1 = new LinearLayout(this);
