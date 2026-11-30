@@ -224,6 +224,12 @@ final class Cfg {
     static int toInt(String s, int d) { try { return Integer.parseInt(s.trim()); } catch (Exception e) { return d; } }
 
     // ---------- rule lists ----------
+    /** حالت سرعت: 0 متعادل، 1 سریع، 2 حداکثر (بافر بزرگ‌تر = توان بالاتر روی خطوط پرتأخیر؛ حافظه‌ی بیشتر فقط هنگام نیاز) */
+    static int bufKb() { int m = Store.getI("speedMode", 1); return m <= 0 ? 512 : m == 1 ? 1024 : 2048; }
+
+    /** پورت‌های بدون رمزنگاری: FTP، Telnet، SMTP، TFTP، HTTP، POP3، IMAP، SNMP، LDAP و پورت‌های جایگزین HTTP */
+    static final String UNSAFE_PORTS = "21,23,25,69,80,110,143,161,389,8000,8008,8080";
+
     static boolean saver() { return Store.getB("dataSaver", false); }
     static String[] words(String s) { return s.trim().split("\\s+"); }
 
@@ -442,21 +448,42 @@ final class Cfg {
             if (Store.getB("blockQuic", true)) rules.put(new JSONObject().put("type", "field").put("network", "udp").put("port", "443").put("outboundTag", "block"));
         }
 
+        // حالت «به کانفیگ اعتماد ندارم»: فقط ترافیک رمزنگاری‌شده رد شود؛ HTTP و پروتکل‌های بدون رمز بسته، DNS از طریق DoH
+        final boolean untrusted = !test && Store.getB("untrusted", false);
+        if (untrusted) {
+            JSONArray pre = new JSONArray();
+            pre.put(new JSONObject().put("type", "field").put("port", "53").put("outboundTag", "dns-out"));
+            pre.put(new JSONObject().put("type", "field").put("network", "tcp").put("port", UNSAFE_PORTS).put("outboundTag", "block"));
+            pre.put(new JSONObject().put("type", "field").put("protocol", arr("http")).put("outboundTag", "block"));
+            for (int i = 0; i < rules.length(); i++) pre.put(rules.get(i));
+            rules = pre;
+        }
+        JSONObject dnsObj = untrusted
+                ? new JSONObject().put("servers", arr("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")).put("queryStrategy", "UseIPv4")
+                : new JSONObject().put("servers", arr("1.1.1.1", "8.8.8.8")).put("queryStrategy", "UseIPv4");
         JSONObject inbound = new JSONObject().put("tag", "socks").put("listen", "127.0.0.1").put("port", port)
                 .put("protocol", "socks").put("settings", new JSONObject().put("udp", true).put("auth", "noauth"));
-        boolean needSniff = pro() || Store.getB("directIr", true) || Store.getB("blockAds", true) || Store.getB("blockTrackers", true) || saver() || Store.getB("blockUpdates", false);
+        boolean needSniff = untrusted || pro() || Store.getB("directIr", true) || Store.getB("blockAds", true) || Store.getB("blockTrackers", true) || saver() || Store.getB("blockUpdates", false);
         if (!test && needSniff) inbound.put("sniffing", new JSONObject().put("enabled", true).put("routeOnly", true).put("destOverride", arr("http", "tls")));
 
         // سیاست سرعت: بافر بزرگ‌تر (قبلاً ۴ کیلوبایت بود و سرعت را خفه می‌کرد) و صبر بیشتر برای شبکه‌های کند
-        JSONObject lvl = new JSONObject().put("handshake", 8).put("connIdle", 120).put("uplinkOnly", 2).put("downlinkOnly", 2).put("bufferSize", 512);
+        JSONObject lvl = new JSONObject().put("handshake", 8).put("connIdle", 120).put("uplinkOnly", 2).put("downlinkOnly", 2).put("bufferSize", bufKb());
+        JSONArray obs = arr(o,
+                new JSONObject().put("tag", "direct").put("protocol", "freedom").put("settings", new JSONObject().put("domainStrategy", "UseIPv4")),
+                new JSONObject().put("tag", "block").put("protocol", "blackhole"));
+        if (untrusted) obs.put(new JSONObject().put("tag", "dns-out").put("protocol", "dns"));
+        // فرگمنت TLS (اختیاری): اولین بسته‌ی TLS تکه‌تکه می‌شود تا فیلتر/کندکننده نتواند تشخیص دهد
+        if (Store.getB("fragment", false) && !n.proto.equals("ss") && !n.proto.equals("socks") && (n.g("sec").equals("tls") || n.g("sec").equals("reality"))) {
+            o.getJSONObject("streamSettings").put("sockopt", new JSONObject().put("dialerProxy", "fragment"));
+            obs.put(new JSONObject().put("tag", "fragment").put("protocol", "freedom")
+                    .put("settings", new JSONObject().put("fragment", new JSONObject().put("packets", "tlshello").put("length", "10-30").put("interval", "10-20"))));
+        }
         return new JSONObject()
                 .put("log", new JSONObject().put("loglevel", "error"))
-                .put("dns", new JSONObject().put("servers", arr("1.1.1.1", "8.8.8.8")).put("queryStrategy", "UseIPv4"))
+                .put("dns", dnsObj)
                 .put("policy", new JSONObject().put("levels", new JSONObject().put("0", lvl)))
                 .put("inbounds", arr(inbound))
-                .put("outbounds", arr(o,
-                        new JSONObject().put("tag", "direct").put("protocol", "freedom").put("settings", new JSONObject().put("domainStrategy", "UseIPv4")),
-                        new JSONObject().put("tag", "block").put("protocol", "blackhole")))
+                .put("outbounds", obs)
                 .put("routing", new JSONObject().put("domainStrategy", "AsIs").put("rules", rules));
     }
 
@@ -523,6 +550,12 @@ final class Cfg {
         JSONArray rules = new JSONArray();
         if (!test) {
             rules.put(new JSONObject().put("action", "sniff"));
+            if (Store.getB("untrusted", false)) {   // به کانفیگ اعتماد ندارم: بدون رمزنگاری رد نشود
+                JSONArray pp = new JSONArray();
+                for (String x : UNSAFE_PORTS.split(",")) pp.put(Integer.parseInt(x.trim()));
+                rules.put(new JSONObject().put("network", "tcp").put("port", pp).put("action", "reject"));
+                rules.put(new JSONObject().put("protocol", "http").put("action", "reject"));
+            }
             rules.put(new JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"));
             if (pro()) {
                 rules.put(new JSONObject().put("domain_suffix", plain(words(PRO_W))).put("action", "reject"));

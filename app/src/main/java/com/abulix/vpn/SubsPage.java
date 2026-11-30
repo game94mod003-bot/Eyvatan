@@ -138,13 +138,16 @@ final class SubsPage {
     }
 
     static void addMenu(final MainActivity a) {
-        iconMenu(a, "افزودن", new int[]{IconBtn.T_CAMERA, IconBtn.T_IMAGE, IconBtn.T_CLIP, IconBtn.T_PEN},
-                new String[]{"اسکن QR با دوربین", "QR از گالری", "از کلیپ‌بورد", "افزودن دستی"},
+        iconMenu(a, "افزودن", new int[]{IconBtn.T_CAMERA, IconBtn.T_IMAGE, IconBtn.T_CLIP, IconBtn.T_PEN, IconBtn.T_BOLT},
+                new String[]{"اسکن QR با دوربین", "QR از گالری", "از کلیپ‌بورد", "افزودن دستی", "گرفتن از MahsaNG"},
                 new Runnable[]{
                         () -> new IntentIntegrator(a).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt("QR").setBeepEnabled(false).setOrientationLocked(false).initiateScan(),
                         () -> { Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"); a.startActivityForResult(Intent.createChooser(i, "QR"), REQ_GALLERY); },
                         a::importClipboard,
-                        () -> manualDialog(a)});
+                        () -> manualDialog(a),
+                        () -> iconMenu(a, "MahsaNG (" + Mahsa.SOURCE + ")", new int[]{IconBtn.T_BOLT, IconBtn.T_BOLT, IconBtn.T_PLUS},
+                                new String[]{"MCI (همراه اول)", "MTN (ایرانسل)", "هر دو"},
+                                new Runnable[]{() -> a.addMahsa("mci"), () -> a.addMahsa("mtn"), () -> { a.addMahsa("mci"); a.addMahsa("mtn"); }})});
     }
 
     private static void manualDialog(final MainActivity a) {
@@ -261,8 +264,8 @@ final class SubsPage {
                 b4 = new IconBtn(a, IconBtn.T_COPY, 38), b5 = new IconBtn(a, IconBtn.T_TRASH, 38);
         b1.setOnClickListener(v -> test(a, links(list)));
         b2.setOnClickListener(v -> { ((IconBtn) v).spin(); a.refreshSubs(true); });
-        b3.setOnClickListener(v -> Qr.show(a, s.optString("name"), url));
-        b4.setOnClickListener(v -> a.copyText(url));
+        b3.setOnClickListener(v -> Qr.show(a, s.optString("name"), Mahsa.shareUrl(url)));
+        b4.setOnClickListener(v -> a.copyText(Mahsa.shareUrl(url)));
         b5.setOnClickListener(v -> a.confirmDeleteSub(url, s.optString("name")));
         for (IconBtn b : new IconBtn[]{b1, b2, b3, b4, b5}) { a.press(b); acts.addView(b, a.lp(-2, -2, 0, 6, 0, 6, 0)); }
         c.addView(acts, a.lp(-1, -2, 0, 8, 0, 0, 0));

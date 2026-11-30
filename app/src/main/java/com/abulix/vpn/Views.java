@@ -60,7 +60,8 @@ class FxView extends View {
         int[] bc = {Th.a1(), Th.a2(), Th.a1()};
         for (int k = 0; k < 3; k++) {
             float bx = w * (0.2f + 0.3f * k + 0.12f * (float) Math.sin(tt * (k + 1) + k)), by = h * (0.18f + 0.3f * k + 0.08f * (float) Math.cos(tt * (k + 2)));
-            float br = Math.max(w, h) * 0.42f;
+            float pulse = (tt != 0f && AbulixVpnService.state == 2) ? 1f + Math.min(0.3f, AbulixVpnService.dnSp / 6_000_000f) : 1f;   // با سرعت دانلود می‌تپد
+            float br = Math.max(w, h) * 0.42f * pulse;
             p.setShader(new RadialGradient(bx, by, br, (bc[k] & 0xFFFFFF) | 0x2E000000, 0x00000000, Shader.TileMode.CLAMP));
             c.drawCircle(bx, by, br, p);
         }
@@ -109,6 +110,13 @@ class ConnectButton extends View {
             c.drawCircle(cx, cy, R * (1.1f + q * 0.9f), p);
             p.setColor(a2); p.setAlpha((int) (140 * (1 - q)));
             c.drawCircle(cx, cy, R * (1.1f + q * 0.55f), p);
+            p.setStyle(Paint.Style.FILL);
+            for (int k = 0; k < 16; k++) {   // ذره‌های پرتاب‌شده
+                double ang = k * Math.PI * 2 / 16 + 0.25;
+                float rr = R * (1.05f + q * (1.0f + (k % 3) * 0.25f));
+                p.setColor(k % 2 == 0 ? a1 : a2); p.setAlpha((int) (230 * (1 - q)));
+                c.drawCircle(cx + (float) Math.cos(ang) * rr, cy + (float) Math.sin(ang) * rr, (4.5f - 3.5f * q) * st, p);
+            }
         }
         // حلقه‌ی اصلی
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6 * st); p.setAlpha(255);

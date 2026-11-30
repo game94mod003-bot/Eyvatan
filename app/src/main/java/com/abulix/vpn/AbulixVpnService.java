@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.net.VpnService;
 import android.os.Build;
@@ -170,7 +171,7 @@ public class AbulixVpnService extends VpnService {
                     ? new ProcessBuilder(lib, "run", "-c", cfg.getPath(), "-D", getFilesDir().getPath())
                     : new ProcessBuilder(lib, "run", "-c", cfg.getPath());
             pb.environment().put("XRAY_LOCATION_ASSET", getFilesDir().getPath());
-            pb.environment().put("GOGC", "200");   // کمتر زباله‌روبی = CPU کمتر و سرعت بیشتر
+            pb.environment().put("GOGC", Store.getI("speedMode", 1) >= 2 ? "400" : "200");   // کمتر زباله‌روبی = CPU کمتر و سرعت بیشتر
             pb.redirectErrorStream(true);
             proc = pb.start();
             final Process p = proc;
@@ -317,6 +318,8 @@ public class AbulixVpnService extends VpnService {
         try { pm = (PowerManager) getSystemService(POWER_SERVICE); } catch (Throwable ignored) { }
         long lastT = SystemClock.elapsedRealtime(), lastFlush = lastT, lastBusy = lastT, lastPing = lastT - 25 * 60_000L;   // اولین پینگ حدود ۵ دقیقه بعد از اتصال
         int nTick = 0;
+        long lastChk = lastT;
+        final int lowBat = Store.getI("lowBat", 0), capMB = Store.getI("capMB", 0);
         final int idleMin = Store.getI("idleMin", 0);
         while (state == 2 && !stopping && gen == myGen) {
             boolean on = true;
@@ -348,6 +351,17 @@ public class AbulixVpnService extends VpnService {
                 System.arraycopy(hUp, 1, hUp, 0, 59); System.arraycopy(hDn, 1, hDn, 0, 59);
                 hUp[59] = upSp; hDn[59] = dnSp;
             }
+            if (capMB > 0 && sUp + sDn >= capMB * 1_000_000L) { autoStop("سقف حجم این اتصال (" + capMB + " MB) پر شد", accU, accD); return; }
+            if (lowBat > 0 && now - lastChk > 30_000L) {   // باتری کم: قطع می‌شود تا گوشی خاموش نشود
+                lastChk = now;
+                try {
+                    Intent bi = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                    if (bi != null) {
+                        int lv = bi.getIntExtra("level", -1), sc = bi.getIntExtra("scale", 100), pl = bi.getIntExtra("plugged", 0);
+                        if (lv >= 0 && lv * 100 / Math.max(1, sc) <= lowBat && pl == 0) { autoStop("باتری کم شد (" + lowBat + "٪)", accU, accD); return; }
+                    }
+                } catch (Throwable ignored) { }
+            }
             if (on && (++nTick % 2 == 0)) updateNotif();
             if (now - lastPing >= 30 * 60_000L) {   // هر ۳۰ دقیقه یک‌بار پینگ را بروز کن (بی‌صدا)
                 lastPing = now;
@@ -356,6 +370,19 @@ public class AbulixVpnService extends VpnService {
             if (now - lastFlush >= 15000) { flushTotals(accU, accD); accU = 0; accD = 0; lastFlush = now; }
         }
         flushTotals(accU, accD);
+    }
+
+    /** قطع خودکار با اعلان دلیل (باتری کم، سقف حجم) */
+    private void autoStop(String why, long accU, long accD) {
+        log("قطع خودکار: " + why);
+        flushTotals(accU, accD);
+        stopAll(false);
+        stopForeground(true);
+        try {
+            Notification n = buildNotif("⏹ " + why, null);
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(8, n);
+        } catch (Throwable ignored) { }
+        stopSelf();
     }
 
     private void flushTotals(long u, long d) {

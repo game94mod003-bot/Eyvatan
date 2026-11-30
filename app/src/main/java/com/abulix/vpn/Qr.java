@@ -37,7 +37,7 @@ final class Qr {
             Map<EncodeHintType, Object> h = new EnumMap<>(EncodeHintType.class);
             h.put(EncodeHintType.MARGIN, 2);
             h.put(EncodeHintType.CHARACTER_SET, "UTF-8");
-            h.put(EncodeHintType.ERROR_CORRECTION, text.length() > 400 ? ErrorCorrectionLevel.L : ErrorCorrectionLevel.M);
+            h.put(EncodeHintType.ERROR_CORRECTION_LEVEL, text.length() > 400 ? ErrorCorrectionLevel.L : ErrorCorrectionLevel.M);
             BitMatrix m = new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, h);
             int w = m.getWidth(), hh = m.getHeight();
             int[] px = new int[w * hh];

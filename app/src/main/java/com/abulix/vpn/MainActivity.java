@@ -190,6 +190,11 @@ public class MainActivity extends Activity {
     }
 
     void press(View v) {
+        try {   // موج لمس (Ripple) روی هر چیزِ دارای پس‌زمینه
+            android.graphics.drawable.Drawable bg = v.getBackground();
+            if (bg != null && !(bg instanceof android.graphics.drawable.RippleDrawable))
+                v.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), bg, null));
+        } catch (Throwable ignored) { }
         v.setOnTouchListener((x, e) -> {
             int ac = e.getActionMasked();
             if (ac == MotionEvent.ACTION_DOWN) x.animate().scaleX(0.95f).scaleY(0.95f).setDuration(90).start();
@@ -206,8 +211,9 @@ public class MainActivity extends Activity {
         ViewGroup g = (ViewGroup) in;
         for (int i = 0; i < g.getChildCount() && i < 24; i++) {
             View c = g.getChildAt(i);
-            c.setAlpha(0f); c.setTranslationY(dp(22));
-            c.animate().alpha(1f).translationY(0).setStartDelay(Math.min(i, 10) * 45L).setDuration(320).start();
+            c.setAlpha(0f); c.setTranslationY(dp(26)); c.setScaleX(0.94f); c.setScaleY(0.94f);
+            c.animate().alpha(1f).translationY(0).scaleX(1f).scaleY(1f).setStartDelay(Math.min(i, 10) * 45L).setDuration(380)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.3f)).start();
         }
     }
 
@@ -405,6 +411,25 @@ public class MainActivity extends Activity {
         tStatus = tv("", 18, TXT, true); tStatus.setGravity(Gravity.CENTER);
         in.addView(tStatus, lp(-1, -2, 0, 0, 0, 0, 2));
         tNode = tv("", 13, MUTED, false); tNode.setGravity(Gravity.CENTER);
+        // دکمه‌ی «به کانفیگ اعتماد ندارم» زیر دکمه‌ی اتصال
+        LinearLayout ut = card();
+        LinearLayout utr = new LinearLayout(this);
+        utr.setGravity(Gravity.CENTER_VERTICAL);
+        IconBtn utI = new IconBtn(this, IconBtn.T_SHIELD, 40);
+        utI.setClickable(false);
+        utr.addView(utI, lp(-2, -2, 0, 0, 0, 10, 0));
+        final TextView utHint = tv("", 11, MUTED, false);
+        Switch uts = sw("به کانفیگ اعتماد ندارم", "", "untrusted", false, () -> {
+            boolean on = Store.getB("untrusted", false);
+            utHint.setText(on ? "فقط ترافیک رمزنگاری‌شده (HTTPS) رد می‌شود • HTTP و پروتکل‌های بدون رمز بسته • DNS امن (DoH)" : "");
+            if (AbulixVpnService.state == 2) { toast("در حال اعمال…"); stopVpn(); h.postDelayed(this::startVpn, 1600); }
+            else toast(on ? "✓ از اتصال بعدی" : "✓");
+        });
+        utr.addView(uts, lp(0, -2, 1, 0, 0, 0, 0));
+        ut.addView(utr);
+        if (Store.getB("untrusted", false)) utHint.setText("فقط ترافیک رمزنگاری‌شده (HTTPS) رد می‌شود • HTTP و پروتکل‌های بدون رمز بسته • DNS امن (DoH)");
+        ut.addView(utHint);
+        in.addView(ut, lp(-1, -2, 0, 0, 0, 0, 4));
         tNode.setOnClickListener(v -> { if (AbulixVpnService.state == 3 && !AbulixVpnService.err.isEmpty()) Diag.showError(this, AbulixVpnService.err); else showTab(1); });
         in.addView(tNode, lp(-1, -2, 0, 0, 0, 0, 14));
 
@@ -771,6 +796,15 @@ public class MainActivity extends Activity {
                 if (!loud && s.optInt("n") > 0 && nowT - s.optLong("time") < Math.max(1, Store.getI("updHours", 3)) * 3600_000L) continue;
                 try {
                     String url = s.getString("url");
+                    if (Mahsa.is(url)) {   // MahsaNG: ۴ فایل یکی می‌شود
+                        String[] mm = {""};
+                        Subs.Out mo = Mahsa.fetch(url.substring(6), mm);
+                        List<String> ml = mo.list();
+                        putConfigs(url, ml, true);
+                        s.put("time", System.currentTimeMillis()).put("n", ml.size()).put("m", mm[0]).put("e", "").put("skip", mo.skippedText());
+                        method = mm[0]; ok++;
+                        continue;
+                    }
                     Net.Res r = Net.fetchSub(url, Net.UAS, false);
                     Subs.Out out = Subs.extract(r.body);
                     // بعضی پنل‌ها با User-Agent دیگر (سینگ‌باکس/Clash) کانفیگ‌های بیشتری یا فرمت متفاوتی می‌دهند
@@ -835,6 +869,21 @@ public class MainActivity extends Activity {
             Store.putA("subs", a);
         }
         Diag.i("sub added: " + url);
+        toast("…");
+        refreshSubs(true);
+        showTab(1);
+    }
+
+    /** MahsaNG: اشتراک داخلی «mahsa:mci» یا «mahsa:mtn» */
+    void addMahsa(String id) {
+        String url = "mahsa:" + id;
+        synchronized (L) {
+            JSONArray a = Store.getA("subs");
+            for (int i = 0; i < a.length(); i++) if (a.optJSONObject(i).optString("url").equals(url)) { toast("قبلاً اضافه شده"); return; }
+            try { a.put(new JSONObject().put("name", Mahsa.title(id)).put("url", url).put("time", 0).put("n", 0)); } catch (Exception e) { return; }
+            Store.putA("subs", a);
+        }
+        Diag.i("mahsa added: " + id);
         toast("…");
         refreshSubs(true);
         showTab(1);
@@ -1234,8 +1283,17 @@ public class MainActivity extends Activity {
             t.addView(row, lp(-1, -2, 0, 0, 8, 0, 0));
         }
         t.addView(choice("شفافیت کارت‌ها", "glass", new String[]{"کم", "متوسط", "زیاد"}, new int[]{0, 1, 2}, 1), lp(-1, -2, 0, 0, 10, 0, 0));
-        t.addView(sw("انیمیشن‌ها", "", "anim", true, () -> fx.invalidate()));
-        t.addView(sw("حالت کم‌مصرف باتری (انیمیشن‌های دائمی خاموش؛ ظاهر ثابت)", "", "eco", true, () -> fx.invalidate()));
+        final String[] anNames = {"خاموش", "کم‌مصرف (ثابت + حرکت‌های لحظه‌ای)", "کامل (شفق و پالس زنده)"};
+        final TextView anBtn = ghost("", null);
+        final int[] anLv = {!Store.getB("anim", true) ? 0 : Store.getB("eco", true) ? 1 : 2};
+        anBtn.setText("انیمیشن: " + anNames[anLv[0]]);
+        anBtn.setOnClickListener(v -> {
+            anLv[0] = (anLv[0] + 1) % 3;
+            Store.putB("anim", anLv[0] > 0); Store.putB("eco", anLv[0] < 2);
+            anBtn.setText("انیمیشن: " + anNames[anLv[0]]);
+            fx.invalidate();
+        });
+        t.addView(anBtn, lp(-1, -2, 0, 0, 6, 0, 0));
         t.addView(sw("لرزش هنگام لمس دکمه‌ی اتصال", "", "haptic", true, null));
         t.addView(sw("روشن ماندن صفحه هنگام کار با برنامه", "", "keepOn", false, () -> buildUi()));
         in.addView(t);
@@ -1244,6 +1302,8 @@ public class MainActivity extends Activity {
         LinearLayout c = section("اتصال و سرعت", "با اتصال بعدی اعمال می‌شود");
         c.addView(sw("اتصال هوشمند (اختیاری): قبل از وصل شدن، به‌جای کانفیگ انتخابی من، سریع‌ترین کانفیگ همان اشتراک را بگذار", "", "smart", false, null));
         c.addView(tv("خاموش = همیشه به همان کانفیگی که خودت انتخاب کرده‌ای وصل می‌شود.", 11, MUTED, false));
+        c.addView(choice("حالت سرعت", "speedMode", new String[]{"متعادل", "سریع", "حداکثر"}, new int[]{0, 1, 2}, 1), lp(-1, -2, 0, 6, 0, 0, 0));
+        c.addView(sw("فرگمنت TLS (برای شبکه‌هایی که کانفیگ را کند یا قطع می‌کنند)", "", "fragment", false, null));
         c.addView(choice("MTU تونل (بزرگ‌تر = سریع‌تر)", "mtu", new String[]{"۱۵۰۰ (امن)", "۴۰۰۰ (پیشنهادی)", "۸۵۰۰ (حداکثر سرعت)"}, new int[]{1500, 4000, 8500}, 4000), lp(-1, -2, 0, 6, 0, 0, 0));
         c.addView(sw("سایت‌های ایرانی (.ir و سرویس‌های داخلی) مستقیم باشند؛ اصلاً از فیلترشکن رد نشوند", "", "directIr", true, null));
         c.addView(choice("قطع خودکار وقتی صفحه خاموش و بی‌مصرف است", "idleMin", new String[]{"خاموش", "۵ دقیقه", "۱۵ دقیقه", "۳۰ دقیقه", "۶۰ دقیقه"}, new int[]{0, 5, 15, 30, 60}, 0), lp(-1, -2, 0, 6, 0, 0, 0));
@@ -1272,6 +1332,8 @@ public class MainActivity extends Activity {
         LinearLayout e = section("صرفه‌جویی در حجم و باتری", "هدف: بهترین سرعت با کمترین مصرف");
         e.addView(sw("حالت صرفه‌جویی کامل (آپدیت‌ها بسته + Mux + همه‌ی مسدودسازی‌ها)", "", "dataSaver", false, null));
         e.addView(sw("Mux (چند اتصال روی یک اتصال؛ کم‌کردن بیدار شدن رادیو)", "", "mux", false, null));
+        e.addView(choice("قطع خودکار با باتری کم", "lowBat", new String[]{"خاموش", "۱۰٪", "۱۵٪", "۲۰٪"}, new int[]{0, 10, 15, 20}, 0), lp(-1, -2, 0, 6, 0, 0, 0));
+        e.addView(choice("سقف حجم هر اتصال", "capMB", new String[]{"بدون سقف", "۵۰۰ MB", "۱ GB", "۲ GB", "۵ GB"}, new int[]{0, 500, 1000, 2000, 5000}, 0), lp(-1, -2, 0, 6, 0, 0, 0));
         e.addView(tv("نکته‌ی باتری: وقتی صفحه خاموش است برنامه فقط هر ۱۰ ثانیه بیدار می‌شود. برای کمترین مصرف «قطع خودکار بی‌مصرفی» و «تونل فقط برای برنامه‌های انتخابی» (تب برنامه‌ها) را روشن کن.", 11, MUTED, false), lp(-1, -2, 0, 6, 0, 0, 0));
         in.addView(e);
 
@@ -1305,7 +1367,7 @@ public class MainActivity extends Activity {
         l.addView(r1);
         LinearLayout r2 = new LinearLayout(this);
         r2.addView(ghost("🆕 v" + ver(), v -> UpdateCheck.run(this, true)), lp(0, -2, 1, 0, 0, 4, 0));
-        r2.addView(ghost("VPN ⚙", v -> { try { startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)); } catch (Throwable ex) { toast("✕"); } }), lp(0, -2, 1, 4, 0, 4, 0));
+        r2.addView(ghost("VPN ⚙", v -> { try { startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)); } catch (Throwable e) { toast("✕"); } }), lp(0, -2, 1, 4, 0, 4, 0));
         r2.addView(ghost("📣", v -> AdUi.openChannel(this)), lp(0, -2, 1, 4, 0, 4, 0));
         r2.addView(ghost("بازنشانی تنظیمات", v -> new AlertDialog.Builder(this).setTitle("بازنشانی تنظیمات؟")
                 .setMessage("همه‌ی تنظیمات به حالت اولیه برمی‌گردد. اشتراک‌ها، کانفیگ‌ها و آمار مصرف دست نمی‌خورند.")
