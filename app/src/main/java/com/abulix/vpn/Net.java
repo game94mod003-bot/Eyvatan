@@ -34,7 +34,7 @@ final class Net {
     static final String UA_HIDDIFY = "HiddifyNext/2.0.0 (android) like ClashMeta v2ray sing-box";
 
     // مهم: آدرس تست باید HTTPS باشد (اندروید HTTP ساده را روی بعضی مسیرها می‌بندد) و سبک باشد
-    static final String[] TEST_URLS = {"https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204", "https://www.google.com/generate_204"};
+    static final String[] TEST_URLS = {"https://cp.cloudflare.com/generate_204", "https://www.gstatic.com/generate_204"};
 
     static final class Res { String body, method; String info = "", title = ""; }
     static final class Redirect extends Exception { final String url; Redirect(String u) { super("redirect"); url = u; } }
@@ -272,83 +272,111 @@ final class Net {
 
     // ---------- tests ----------
     static long delay(String url, Proxy px, int to) {
+        HttpURLConnection c = null;
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(px);
-            c.setConnectTimeout(to); c.setReadTimeout(to); c.setInstanceFollowRedirects(false);
+            c = (HttpURLConnection) new URL(url).openConnection(px);
+            int timeout = Math.max(900, Math.min(to, 1800));
+            c.setConnectTimeout(timeout);
+            c.setReadTimeout(timeout);
+            c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent", UAS[0]);
+            c.setRequestProperty("Accept", "*/*");
             c.setUseCaches(false);
             long t = SystemClock.elapsedRealtime();
             int code = c.getResponseCode();
-            long d = SystemClock.elapsedRealtime() - t;
-            c.disconnect();
-            return code < 600 ? d : -1;
-        } catch (Exception e) { return -1; }
+            long elapsed = SystemClock.elapsedRealtime() - t;
+            return code >= 200 && code < 500 ? Math.max(1, elapsed) : -1;
+        } catch (Exception e) {
+            return -1;
+        } finally {
+            if (c != null) try { c.disconnect(); } catch (Throwable ignored) { }
+        }
     }
 
     static long delay(String url, boolean proxy, int to) { return delay(url, proxy ? socks() : Proxy.NO_PROXY, to); }
 
-    /** «ریل دیلی»: زمان یک درخواست کامل HTTPS از داخل پروکسی (دو بار، بهترین). -1 = ناموفق */
+    /** «ریل‌دیلی»: زمان پاسخ HTTP(S) از داخل تونل؛ دو نمونه از نخستین مقصد پاسخ‌گو. */
     static long best(Proxy px, int to) {
-        String ok = null; long a = -1;
-        for (String u : TEST_URLS) { a = delay(u, px, to); if (a >= 0) { ok = u; break; } }
-        if (ok == null) return -1;
-        // هر درخواست یک اتصال تازه است (TCP + TLS + رفت‌وبرگشت تا سرور)؛ میانه‌ی ۳ نمونه، بدون «بهترین‌گزینی»
-        List<Long> v = new ArrayList<>();
-        v.add(a);
-        for (int i = 0; i < 2; i++) { long x = delay(ok, px, to); if (x >= 0) v.add(x); }
-        java.util.Collections.sort(v);
-        return v.get(v.size() / 2);
+        String selected = null;
+        long first = -1;
+        for (String endpoint : TEST_URLS) {
+            first = delay(endpoint, px, to);
+            if (first >= 0) { selected = endpoint; break; }
+        }
+        if (selected == null) return -1;
+        long second = delay(selected, px, to);
+        if (second < 0) return first;
+        return Math.max(1, (first + second) / 2L);
     }
 
     static long ping() { return best(socks(), 6000); }
 
     /**
-     * «پینگ» واقعی از داخل کانفیگ: یک رفت‌وبرگشت HTTP ساده (بدون TLS مقصد) از مسیر تونل.
-     * از لحظه‌ی ارسال درخواست تا اولین بایت پاسخ؛ میانه‌ی ۳ نمونه. -1 = ناموفق (نمونه‌ی اول شکست بخورد زود برمی‌گردد)
+     * RTT تونل برای پروتکل‌های UDP-only: دو نمونه‌ی کوتاه از شروع اتصال SOCKS تا پاسخ HTTP.
+     * این معیار جایگزین پینگ TCP مستقیم است؛ ICMP واقعی از API عمومی VPN قابل‌اندازه‌گیری نیست.
      */
     static long tunnelPing(Proxy px, int to) {
-        long[] v = new long[3]; int n = 0;
-        for (int i = 0; i < 3; i++) {
-            Socket s = null;
+        int timeout = Math.max(900, Math.min(to, 1800));
+        long[] samples = new long[2];
+        int count = 0;
+        for (int i = 0; i < samples.length; i++) {
+            Socket socket = null;
             try {
-                s = new Socket(px);
-                s.connect(InetSocketAddress.createUnresolved("cp.cloudflare.com", 80), to);
-                s.setSoTimeout(to);
-                s.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: cp.cloudflare.com\r\nConnection: close\r\nUser-Agent: curl/8\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
-                s.getOutputStream().flush();
-                long t = SystemClock.elapsedRealtime();
-                int b = s.getInputStream().read();
-                if (b >= 0) v[n++] = SystemClock.elapsedRealtime() - t;
-                else if (i == 0) return -1;
-            } catch (Exception e) {
-                if (i == 0) return -1;
-            } finally { if (s != null) { try { s.close(); } catch (Exception ignored) { } } }
+                socket = new Socket(px);
+                socket.setSoTimeout(timeout);
+                long started = SystemClock.elapsedRealtime();
+                socket.connect(InetSocketAddress.createUnresolved("cp.cloudflare.com", 80), timeout);
+                socket.getOutputStream().write(("GET /generate_204 HTTP/1.1\r\n"
+                        + "Host: cp.cloudflare.com\r\n"
+                        + "Connection: close\r\n"
+                        + "User-Agent: Abulix-RTT/1.0\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                socket.getOutputStream().flush();
+                int firstByte = socket.getInputStream().read();
+                long elapsed = SystemClock.elapsedRealtime() - started;
+                if (firstByte >= 0) samples[count++] = Math.max(1, elapsed);
+            } catch (Exception ignored) {
+                // Continue with the remaining sample; one transient timeout must not erase good samples.
+            } finally {
+                if (socket != null) try { socket.close(); } catch (Exception ignored) { }
+            }
         }
-        if (n == 0) return -1;
-        java.util.Arrays.sort(v, 0, n);
-        return v[n / 2];
+        if (count == 0) return -1;
+        java.util.Arrays.sort(samples, 0, count);
+        return samples[count / 2];
     }
 
     private static final Map<String, String> DNS_CACHE = new ConcurrentHashMap<>();
 
-    /** پینگ TCP تا خود سرور (بدون پروکسی). -1 = ناموفق */
+    /**
+     * Server RTT: TCP handshake directly to the selected node, outside the tunnel.
+     * This is intentionally distinct from the HTTP real-delay measured through SOCKS.
+     */
     static long tcpPing(String host, int port) {
+        if (host == null || host.trim().isEmpty() || port < 1 || port > 65535) return -1;
         try {
-            String ip = DNS_CACHE.get(host);
-            if (ip == null) { ip = resolve(host); if (!bogus(ip)) DNS_CACHE.put(host, ip); }
-            if (bogus(ip)) return -1;   // DNS جعلی (مثلاً 10.10.34.x) پینگ الکی و خیلی کم نشان می‌داد
-            long best = -1;
-            for (int i = 0; i < 2; i++) {
-                Socket s = new Socket();
-                try {
-                    long t = SystemClock.elapsedRealtime();
-                    s.connect(new InetSocketAddress(ip, port), i == 0 ? 4000 : 3000);
-                    long d = SystemClock.elapsedRealtime() - t;
-                    if (best < 0 || d < best) best = d;
-                } catch (Exception ignored) {
-                } finally { try { s.close(); } catch (Exception ignored) { } }
+            String ip = host;
+            if (!host.matches("^[0-9.]+$") && !host.contains(":")) {
+                ip = DNS_CACHE.get(host);
+                if (ip == null) {
+                    ip = resolve(host);
+                    if (!bogus(ip)) DNS_CACHE.put(host, ip);
+                }
             }
-            return best;
+            if (bogus(ip)) return -1;
+            long sum = 0;
+            int valid = 0;
+            for (int i = 0; i < 2; i++) {
+                try (Socket socket = new Socket()) {
+                    long started = SystemClock.elapsedRealtime();
+                    socket.connect(new InetSocketAddress(ip, port), 1300);
+                    long sample = Math.max(1, SystemClock.elapsedRealtime() - started);
+                    sum += sample;
+                    valid++;
+                } catch (Exception ignored) {
+                    // A second short sample can still succeed after a transient network loss.
+                }
+            }
+            return valid == 0 ? -1 : Math.max(1, sum / valid);
         } catch (Exception e) { return -1; }
     }
 

@@ -47,19 +47,21 @@ final class Tester {
                     catch (Exception ignored) { }
                 }).start();
                 boolean up = false;
-                for (int i = 0; i < 40; i++) {
-                    Thread.sleep(100);
+                for (int i = 0; i < 25; i++) {
+                    Thread.sleep(80);
                     if (portOpen(port)) { up = true; break; }
                     try { p.exitValue(); break; } catch (IllegalThreadStateException ignored) { }
                 }
                 if (!up) { ERR.put(link, "هسته بالا نیامد (" + b.core + ")"); continue; }   // یک بار با هسته‌ی دیگر
-                long ping = Net.tunnelPing(Net.socks(port), 5000);
-                long real;
-                if (ping < 0) {                                  // احتمالاً مرده؛ فقط یک تلاش سریع
-                    real = Net.delay(Net.TEST_URLS[0], Net.socks(port), 5000);
-                    if (real < 0) { ERR.put(link, "اینترنت از این کانفیگ رد نمی‌شود"); return new long[]{-1, -1}; }
-                } else real = Net.best(Net.socks(port), 6000);
-                if (real < 0) ERR.put(link, "ریل دیلی ناموفق");
+                // Ping = TCP handshake to the node itself. For UDP-only protocols the
+                // SOCKS-through-tunnel probe is used because a TCP connect has no meaning.
+                long ping = n.udp()
+                        ? Net.tunnelPing(Net.socks(port), 2600)
+                        : Net.tcpPing(n.a(), n.port);
+                // Real delay = first HTTP response through the actual proxy tunnel.
+                // Keep the measurements independent; one may succeed while the other fails.
+                long real = Net.best(Net.socks(port), 2800);
+                if (real < 0) ERR.put(link, "اینترنت از این کانفیگ رد نمی‌شود");
                 return new long[]{ping, real};
             } catch (Throwable t) {
                 ERR.put(link, Net.why(t instanceof Exception ? (Exception) t : new Exception(String.valueOf(t))));

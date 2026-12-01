@@ -16,6 +16,7 @@ public class App extends Application {
         super.onCreate();
         Store.init(this);
         Store.migrate();
+        AdBlockLists.initialize(this);
         final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
         final android.content.Context ctx = getApplicationContext();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {

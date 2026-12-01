@@ -139,7 +139,7 @@ public class MainActivity extends Activity {
 
         final String[] stages = {
                 "بررسی نسخه اندروید و سازگاری دستگاه…",
-                "آماده‌سازی فهرست ۵۰ سرور DNS…",
+                "آماده‌سازی فهرست DNS و آزمایش شبکه…",
                 "بررسی فایل‌های هسته Xray و sing-box…",
                 "بررسی پل تونل و کتابخانه‌های شبکه…",
                 "ساخت فهرست برنامه‌ها و آماده‌سازی انتخاب بازی…",
@@ -233,6 +233,14 @@ public class MainActivity extends Activity {
     @Override protected void onResume() { super.onResume(); usageVer = -1; h.post(tickR); }
     @Override protected void onPause() { super.onPause(); h.removeCallbacks(tickR); }
 
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == SubsPage.REQ_CAMERA) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) SubsPage.launchQrCamera(this);
+            else toast("برای اسکن QR باید مجوز دوربین را بدهی.");
+        }
+    }
+
     @Override protected void onActivityResult(int req, int res, Intent d) {
         if (req == 1) { if (res == RESULT_OK) startVpn(); else toast("مجوز VPN داده نشد"); return; }
         try {
@@ -317,16 +325,17 @@ public class MainActivity extends Activity {
         ViewGroup g = (ViewGroup) in;
         for (int i = 0; i < g.getChildCount() && i < 24; i++) {
             View c = g.getChildAt(i);
-            c.setAlpha(0f); c.setTranslationY(dp(26)); c.setScaleX(0.94f); c.setScaleY(0.94f);
-            c.animate().alpha(1f).translationY(0).scaleX(1f).scaleY(1f).setStartDelay(Math.min(i, 10) * 45L).setDuration(380)
-                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.3f)).start();
+            c.setAlpha(0f); c.setTranslationY(dp(34)); c.setScaleX(0.91f); c.setScaleY(0.91f);
+            c.animate().alpha(1f).translationY(0).scaleX(1f).scaleY(1f)
+                    .setStartDelay(Math.min(i, 14) * 52L).setDuration(520)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.15f)).start();
         }
     }
 
     /** نمایش پینگ و ریل دیلی با رنگ */
     void styled(TextView t, long ping, long real) {
         SpannableStringBuilder sb = new SpannableStringBuilder();
-        String a1 = ping == -2 ? "پینگ UDP" : ping < 0 ? "پینگ ✕" : "پینگ " + ping;
+        String a1 = ping == -2 ? "پینگ تونل" : ping < 0 ? "پینگ سرور ✕" : "پینگ سرور " + ping;
         String b1 = real < 0 ? "ریل ✕" : "ریل " + real + "ms";
         int c1 = ping == -2 ? MUTED : msColor(ping), c2 = msColor(real);
         sb.append(a1); sb.setSpan(new ForegroundColorSpan(c1), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -471,8 +480,11 @@ public class MainActivity extends Activity {
             page = scroll(box);
         }
         if (Th.anim()) {
-            page.setAlpha(0f); page.setTranslationX((i >= prevTab ? -1 : 1) * dp(36));
-            page.animate().alpha(1f).translationX(0).setDuration(260).start(); stagger(page);
+            page.setAlpha(0f); page.setTranslationX((i >= prevTab ? -1 : 1) * dp(44));
+            page.setScaleX(.975f); page.setScaleY(.975f);
+            page.animate().alpha(1f).translationX(0).scaleX(1f).scaleY(1f).setDuration(420)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
+            stagger(page);
         }
         content.addView(page, new FrameLayout.LayoutParams(-1, -1));
         tick();
@@ -545,7 +557,7 @@ public class MainActivity extends Activity {
         LinearLayout r1 = new LinearLayout(this);
         tPingT = tv("—", 24, Th.a2(), true);
         tPing = tv("—", 24, Th.a1(), true);
-        r1.addView(stat("پینگ", tPingT), lp(0, -2, 1, 0, 0, 0, 0));
+        r1.addView(stat("پینگ سرور", tPingT), lp(0, -2, 1, 0, 0, 0, 0));
         r1.addView(stat("ریل دیلی", tPing), lp(0, -2, 1, 0, 0, 0, 0));
         c1.addView(r1);
         tIp = tv("", 14, TXT, false);
@@ -559,8 +571,16 @@ public class MainActivity extends Activity {
         IconBtn shield = new IconBtn(this, IconBtn.T_SHIELD);
         shield.setClickable(false);
         abr.addView(shield, lp(-2, -2, 0, 0, 0, 10, 0));
-        Switch abs = sw("مسدودسازی تبلیغات (قوی)", "", "adblockPro", true, () -> toast(AbulixVpnService.state == 2 ? "با اتصال بعدی اعمال می‌شود" : "✓"));
-        abr.addView(abs, lp(0, -2, 1, 0, 0, 0, 0));
+        Switch abs = sw("AdBlock قوی", "", "adblockPro", true, () -> toast(AbulixVpnService.state == 2 ? "فهرست مسدودسازی از اتصال بعدی اعمال می‌شود" : "✓ مسدودسازی فعال"));
+        Switch sanction = sw("تحریم‌شکن DNS", "", "sanctionDns", false, () -> {
+            if (Store.getB("sanctionDns", false)) Store.putB("malwareDns", false);
+            restartVpnForSettings("DNS تحریم‌شکن");
+            if (Store.getB("sanctionDns", false)) toast("DNS ایرانی از بین سرورهای پاسخ‌گو انتخاب می‌شود؛ محدودیت‌های IP را دور نمی‌زند");
+        });
+        abs.setTextSize(13);
+        sanction.setTextSize(13);
+        abr.addView(abs, lp(0, -2, 1, 0, 0, 4, 0));
+        abr.addView(sanction, lp(0, -2, 1, 4, 0, 0, 0));
         ab.addView(abr);
         in.addView(ab);
 
@@ -706,13 +726,18 @@ public class MainActivity extends Activity {
         if (testing) return;
         testing = true; pingMs = -3; pingT = -3; ipi = null;
         new Thread(() -> {
-            try { Thread.sleep(700); } catch (InterruptedException ignored) { }
-            pingT = Net.tunnelPing(Net.socks(), 6000);
-            pingMs = Net.ping();
-            if (pingMs < 0) { try { Thread.sleep(1200); } catch (InterruptedException ignored) { } pingMs = Net.ping(); }
-            ipi = Net.ipInfo();
-            testing = false;
-        }).start();
+            try {
+                Cfg.Node node = Cfg.parse(Store.getS("sel", ""));
+                // Ping = raw TCP handshake to the node. UDP-only protocols use a tunneled probe.
+                pingT = node == null ? -1 : node.udp()
+                        ? Net.tunnelPing(Net.socks(), 2600)
+                        : Net.tcpPing(node.host, node.port);
+                // Real delay = HTTP response time measured through the live SOCKS tunnel.
+                pingMs = Net.best(Net.socks(), 3200);
+                ipi = Net.ipInfo();
+            } catch (Throwable t) { Diag.e("home network test: " + t); }
+            finally { testing = false; }
+        }, "abulix-live-network-test").start();
     }
 
     private String nodeName() {
@@ -1376,7 +1401,7 @@ public class MainActivity extends Activity {
     private void showDnsCatalog() {
         String[] rows = new String[DnsManager.SERVERS.length];
         for (int i = 0; i < rows.length; i++) rows[i] = DnsManager.SERVERS[i].toString();
-        new AlertDialog.Builder(this).setTitle("انتخاب DNS دستی (۵۰ سرور)")
+        new AlertDialog.Builder(this).setTitle("انتخاب DNS دستی (فهرست سرورهای بررسی‌شده)")
                 .setItems(rows, (d, which) -> {
                     DnsManager.Server s = DnsManager.SERVERS[which];
                     Store.putB("malwareDns", false);
@@ -1557,7 +1582,7 @@ public class MainActivity extends Activity {
         t.addView(choice("شفافیت کارت‌ها", "glass", new String[]{"کم", "متوسط", "زیاد"}, new int[]{0, 1, 2}, 1), lp(-1, -2, 0, 0, 10, 0, 0));
         final String[] anNames = {"خاموش", "کم‌مصرف (ثابت + حرکت‌های لحظه‌ای)", "کامل (شفق و پالس زنده)"};
         final TextView anBtn = ghost("", null);
-        final int[] anLv = {!Store.getB("anim", true) ? 0 : Store.getB("eco", true) ? 1 : 2};
+        final int[] anLv = {!Store.getB("anim", true) ? 0 : Store.getB("eco", false) ? 1 : 2};
         anBtn.setText("انیمیشن: " + anNames[anLv[0]]);
         anBtn.setOnClickListener(v -> {
             anLv[0] = (anLv[0] + 1) % 3;

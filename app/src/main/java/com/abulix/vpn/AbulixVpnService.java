@@ -12,6 +12,8 @@ import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import java.io.BufferedReader;
 import java.io.File;
@@ -39,6 +41,16 @@ public class AbulixVpnService extends VpnService {
     private volatile boolean hevOn, stopping;
     private final Object lock = new Object();
     private volatile int gen = 0;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean delayedStopPending;
+    private final Runnable delayedStopAction = new Runnable() {
+        @Override public void run() {
+            delayedStopPending = false;
+            stopAll(false);
+            stopForeground(true);
+            stopSelf();
+        }
+    };
 
     static void log(String s) { synchronized (LOG) { LOG.add(s); while (LOG.size() > 300) LOG.remove(0); } }
 
@@ -51,9 +63,22 @@ public class AbulixVpnService extends VpnService {
     @Override public int onStartCommand(Intent i, int flags, int id) {
         Store.init(this);
         if (i != null && "STOP".equals(i.getAction())) {
+            mainHandler.removeCallbacks(delayedStopAction);
+            delayedStopPending = false;
             stopAll(false);
             stopForeground(true);
             stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (i != null && "STOP_NOTIFICATION".equals(i.getAction())) {
+            if (!delayedStopPending && (state == 1 || state == 2)) {
+                delayedStopPending = true;
+                mainHandler.postDelayed(delayedStopAction, 5000L);
+                try {
+                    ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(7,
+                            buildNotif("⏳ قطع اتصال تا ۵ ثانیه‌ی دیگر…", "درخواست قطع از نوار اعلان ثبت شد. برای قطع فوری، دکمه خاموش داخل برنامه را بزنید."));
+                } catch (Throwable ignored) { }
+            }
             return START_NOT_STICKY;
         }
         if (i != null && "RELOAD".equals(i.getAction())) {
@@ -85,11 +110,11 @@ public class AbulixVpnService extends VpnService {
             b = new Notification.Builder(this, "abx");
         } else b = new Notification.Builder(this);
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Intent st = new Intent(this, AbulixVpnService.class).setAction("STOP");
-        PendingIntent stop = PendingIntent.getService(this, 1, st, PendingIntent.FLAG_IMMUTABLE);
+        Intent st = new Intent(this, AbulixVpnService.class).setAction("STOP_NOTIFICATION");
+        PendingIntent stop = PendingIntent.getService(this, 2, st, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         b.setSmallIcon(android.R.drawable.ic_lock_lock).setContentTitle("ابولیکس").setContentText(text)
                 .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
-                .addAction(new Notification.Action.Builder(null, "قطع", stop).build());
+                .addAction(new Notification.Action.Builder(null, "قطع (۵ ثانیه)", stop).build());
         if (big != null) b.setStyle(new Notification.BigTextStyle().bigText(big));
         return b.build();
     }
@@ -260,7 +285,7 @@ public class AbulixVpnService extends VpnService {
                 for (int i = 0; i < cf.length(); i++) if (cf.getJSONObject(i).optString("link").equals(sl)) { su = cf.getJSONObject(i).optString("sub"); break; }
                 selSubUrl = su;
             } catch (Throwable ignored) { selSubUrl = ""; }
-            if (Store.getB("dnsAuto", true)) DnsManager.choose(this);
+            if (Store.getB("dnsAuto", true) || Store.getB("sanctionDns", false)) DnsManager.choose(this);
             n.addr = Net.resolve(n.host);
             launchCore(n);
             if (stopping) return;
@@ -410,5 +435,10 @@ public class AbulixVpnService extends VpnService {
     }
 
     @Override public void onRevoke() { stopAll(false); stopForeground(true); stopSelf(); }
-    @Override public void onDestroy() { if (state != 3) stopAll(false); super.onDestroy(); }
+    @Override public void onDestroy() {
+        mainHandler.removeCallbacks(delayedStopAction);
+        delayedStopPending = false;
+        if (state != 3) stopAll(false);
+        super.onDestroy();
+    }
 }

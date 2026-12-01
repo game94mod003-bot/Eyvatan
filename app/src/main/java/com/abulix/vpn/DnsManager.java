@@ -78,10 +78,25 @@ final class DnsManager {
             new Server("403 DNS · ثانویه", "10.202.10.102")
     };
 
+    /** Iranian DNS providers for DNS-based service compatibility; not a full network-unblock guarantee. */
+    private static final Server[] SANCTION_SERVERS = {
+            new Server("Shecan", "178.22.122.100"),
+            new Server("Shecan secondary", "185.51.200.2"),
+            new Server("Begzar", "185.55.226.26"),
+            new Server("Begzar secondary", "185.55.225.25"),
+            new Server("Electro", "78.157.42.100"),
+            new Server("Electro secondary", "78.157.42.101")
+    };
+
     private static final long CACHE_MS = 4L * 60L * 60L * 1000L;
     private DnsManager() { }
 
     static String primary() {
+        // Iranian compatibility DNS takes precedence when its dedicated mode is enabled.
+        if (Store.getB("sanctionDns", false)) {
+            String iran = Store.getS("sanctionDnsLast", "178.22.122.100");
+            return isValidIpv4(iran) ? iran : "178.22.122.100";
+        }
         // Quad9 malware-blocking profile is an explicit safety override.
         if (Store.getB("malwareDns", false)) return "9.9.9.9";
         if (Store.getB("dnsAuto", true)) {
@@ -93,6 +108,7 @@ final class DnsManager {
     }
 
     static String choose(VpnService vpn) {
+        if (Store.getB("sanctionDns", false)) return chooseSanction(vpn);
         if (Store.getB("malwareDns", false)) return "9.9.9.9";
         if (!Store.getB("dnsAuto", true)) return primary();
         long now = System.currentTimeMillis();
@@ -136,6 +152,39 @@ final class DnsManager {
         Store.putL("dnsAutoAt", 0L);
         AbulixVpnService.log("DNS probe: no response; fallback=" + fallback);
         return fallback;
+    }
+
+    private static String chooseSanction(VpnService vpn) {
+        long now = System.currentTimeMillis();
+        String key = networkKey(vpn);
+        String cached = Store.getS("sanctionDnsLast", "");
+        boolean same = key.equals(Store.getS("sanctionDnsNetwork", ""));
+        if (same && isValidIpv4(cached) && now - Store.getL("sanctionDnsAt", 0L) < CACHE_MS) return cached;
+        ExecutorService pool = Executors.newFixedThreadPool(SANCTION_SERVERS.length);
+        List<Callable<Result>> jobs = new ArrayList<>();
+        for (Server server : SANCTION_SERVERS) jobs.add(() -> probe(vpn, server.ip));
+        Result best = null;
+        try {
+            List<Future<Result>> results = pool.invokeAll(jobs, 1800, TimeUnit.MILLISECONDS);
+            for (Future<Result> future : results) {
+                if (future.isCancelled()) continue;
+                try {
+                    Result result = future.get();
+                    if (result != null && (best == null || result.ms < best.ms)) best = result;
+                } catch (Throwable ignored) { }
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } finally {
+            pool.shutdownNow();
+        }
+        String selected = best == null ? (same && isValidIpv4(cached) ? cached : "178.22.122.100") : best.ip;
+        Store.putS("sanctionDnsLast", selected);
+        Store.putS("sanctionDnsNetwork", key);
+        Store.putI("sanctionDnsMs", best == null ? -1 : best.ms);
+        Store.putL("sanctionDnsAt", best == null ? 0L : now);
+        AbulixVpnService.log("DNS mode: Iranian compatibility resolver " + selected + (best == null ? " (fallback)" : " · " + best.ms + " ms"));
+        return selected;
     }
 
     private static String networkKey(VpnService vpn) {

@@ -3,7 +3,7 @@ package com.abulix.vpn;
 /** ابزارهای مرتب‌سازی نتیجه‌ی تست سرعت (خود تست داخل تب اشتراک انجام می‌شود، نه در پنجره‌ی جدا) */
 final class SpeedUi {
     private SpeedUi() { }
-    static final String[] SORTS = {"ریل دیلی", "پینگ", "نام", "پروتکل"};
+    static final String[] SORTS = {"کمترین ریل‌دیلی", "کمترین پینگ سرور", "نام", "پروتکل"};
 
     /** کلید مرتب‌سازی عددی (کمتر بهتر؛ نامشخص/ناموفق آخر) */
     static long num(MainActivity a, String link, int mode) {

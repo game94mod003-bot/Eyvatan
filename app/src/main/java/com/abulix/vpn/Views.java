@@ -33,13 +33,13 @@ final class Th {
     }
     static boolean anim() { return Store.getB("anim", true); }
     /** حالت کم‌مصرف باتری: انیمیشن‌های دائمی (ذرات، پالس، عقربه) خاموش می‌شوند؛ فقط چرخش «در حال اتصال» می‌ماند */
-    static boolean eco() { return Store.getB("eco", true); }
+    static boolean eco() { return Store.getB("eco", false); }
 }
 
 /** پس‌زمینه‌ی گرادیانی با ذرات شناور */
 class FxView extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final float[] x = new float[22], y = new float[22], r = new float[22], s = new float[22];
+    private final float[] x = new float[14], y = new float[14], r = new float[14], s = new float[14];
     private final java.util.Random rnd = new java.util.Random(7);
     private Shader bg;
 
@@ -71,7 +71,7 @@ class FxView extends View {
             p.setColor(col); p.setAlpha(i % 3 == 0 ? 70 : 38);
             c.drawCircle(x[i] * w, y[i] * h, r[i] * 2.2f, p);
         }
-        if (Th.anim() && !Th.eco() && isShown()) postInvalidateDelayed(42);   // حدود ۲۴ فریم؛ نه ۶۰
+        if (Th.anim() && !Th.eco() && isShown()) postInvalidateDelayed(80);   // حدود ۱۲ فریم؛ انیمیشن نرم با فشار کمتر روی باتری
     }
 }
 
@@ -142,7 +142,7 @@ class ConnectButton extends View {
         if (isShown()) {
             if (burstAt > 0 && System.currentTimeMillis() - burstAt < 900) postInvalidateOnAnimation();
             else if (state == 1) postInvalidateDelayed(33);
-            else if (Th.anim() && !Th.eco()) postInvalidateDelayed(42);
+            else if (Th.anim() && !Th.eco()) postInvalidateDelayed(80);
         }
     }
 }
@@ -319,7 +319,7 @@ class SpeedIcon extends View {
         p.setColor(Th.a1()); p.setStrokeWidth(2.6f * d);
         c.drawLine(cx, cy, (float) (cx + Math.cos(a) * (R - 6 * d)), (float) (cy + Math.sin(a) * (R - 6 * d)), p);
         p.setStyle(Paint.Style.FILL); c.drawCircle(cx, cy, 3 * d, p);
-        if (Th.anim() && !Th.eco() && isShown()) postInvalidateDelayed(66);
+        if (Th.anim() && !Th.eco() && isShown()) postInvalidateDelayed(90);
     }
 }
 

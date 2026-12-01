@@ -280,6 +280,10 @@ final class Cfg {
             "regexp:^(pagead|googleads|partnerad|adsense)[0-9]*\\."};
     static boolean pro() { return Store.getB("adblockPro", true); }
 
+    /** دامنه‌های شناخته‌شده‌ی cryptojacking / browser miners (علاوه بر فهرست پویا). */
+    static final String MINER_W = "coinhive.com coin-hive.com coinhiveproxy.com authedmine.com jsecoin.com cryptoloot.pro crypto-loot.com coinimp.com coinimp.net webminepool.com webminerpool.com minero.cc minr.pw monerominer.rocks cryptonoter.com cryptonoter.io coinpot.co coinblind.com coin-have.com webmine.pro miner.pr0gramm.com 2giga.link deepminer.io p.o0bc.com hashing.win webmining.co cryptonightminer.com browsermine.com coinminerz.com";
+    static final String MINER_RX = "regexp:(^|\\.)(coinhive|coin-hive|authedmine|jsecoin|cryptoloot|crypto-loot|coinimp|webminepool|webminerpool|monerominer|cryptonoter|deepminer|minero|browsermine)[0-9-]*\\.";
+
     /** ردیاب‌ها و آمارگیرها */
     static final String TRACK_W = "google-analytics.com analytics.google.com googletagmanager.com googletagservices.com app-measurement.com stats.g.doubleclick.net "
             + "crashlytics.com firebase-settings.crashlytics.com bat.bing.com clarity.ms scorecardresearch.com quantserve.com hotjar.com hotjar.io amplitude.com mixpanel.com "
@@ -454,7 +458,10 @@ final class Cfg {
             }
             if (Store.getB("blockAds", true) || pro()) {
                 rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", words(ADS_W))).put("outboundTag", "block"));
+                rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", words(MINER_W))).put("outboundTag", "block"));
+                rules.put(new JSONObject().put("type", "field").put("domain", arr(MINER_RX)).put("outboundTag", "block"));
                 if (geo()) rules.put(new JSONObject().put("type", "field").put("domain", arr("geosite:category-ads-all")).put("outboundTag", "block"));
+                addXrayBlockRules(rules, AdBlockLists.domains());
             }
             if (Store.getB("blockTrackers", true))
                 rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", words(TRACK_W))).put("outboundTag", "block"));
@@ -511,6 +518,25 @@ final class Cfg {
 
     static JSONArray prefix(String p, String[] a) { JSONArray r = new JSONArray(); for (String s : a) r.put(p + s); return r; }
     static JSONArray plain(String[] a) { JSONArray r = new JSONArray(); for (String s : a) r.put(s); return r; }
+
+    /** Large DNS blocklists are split into moderate route rules to avoid giant single arrays. */
+    private static void addXrayBlockRules(JSONArray rules, String[] domains) throws Exception {
+        final int chunkSize = 8000;
+        for (int start = 0; start < domains.length; start += chunkSize) {
+            int end = Math.min(domains.length, start + chunkSize);
+            String[] part = java.util.Arrays.copyOfRange(domains, start, end);
+            rules.put(new JSONObject().put("type", "field").put("domain", prefix("domain:", part)).put("outboundTag", "block"));
+        }
+    }
+
+    private static void addSingBoxBlockRules(JSONArray rules, String[] domains) throws Exception {
+        final int chunkSize = 8000;
+        for (int start = 0; start < domains.length; start += chunkSize) {
+            int end = Math.min(domains.length, start + chunkSize);
+            String[] part = java.util.Arrays.copyOfRange(domains, start, end);
+            rules.put(new JSONObject().put("domain_suffix", plain(part)).put("action", "reject"));
+        }
+    }
 
     // ---------- sing-box ----------
     static JSONObject sbTls(Node n) throws Exception {
@@ -587,15 +613,33 @@ final class Cfg {
                 rules.put(new JSONObject().put("domain_suffix", plain(words(PRO_W))).put("action", "reject"));
                 rules.put(new JSONObject().put("domain_regex", arr("^(ads?|adserv(er|ers|ice|ices)|adsystem|adtech|adx|banners?|trackers?|tracking|telemetry|metrics|analytics?|pixels?|beacons?)[0-9-]*\\.[a-z0-9-]+\\.")).put("action", "reject"));
             }
-            if (Store.getB("blockAds", true) || pro()) rules.put(new JSONObject().put("domain_suffix", plain(words(ADS_W))).put("action", "reject"));
+            if (Store.getB("blockAds", true) || pro()) {
+                rules.put(new JSONObject().put("domain_suffix", plain(words(ADS_W))).put("action", "reject"));
+                rules.put(new JSONObject().put("domain_suffix", plain(words(MINER_W))).put("action", "reject"));
+                rules.put(new JSONObject().put("domain_regex", arr("(^|\\.)(coinhive|coin-hive|authedmine|jsecoin|cryptoloot|crypto-loot|coinimp|webminepool|webminerpool|monerominer|cryptonoter|deepminer|minero|browsermine)[0-9-]*\\." )).put("action", "reject"));
+                addSingBoxBlockRules(rules, AdBlockLists.domains());
+            }
             if (Store.getB("blockTrackers", true)) rules.put(new JSONObject().put("domain_suffix", plain(words(TRACK_W))).put("action", "reject"));
             if (saver() || Store.getB("blockUpdates", false)) rules.put(new JSONObject().put("domain_suffix", plain(words(UPD_W))).put("action", "reject"));
             if (Store.getB("directIr", true)) rules.put(new JSONObject().put("domain_suffix", plain(IR)).put("action", "route").put("outbound", "direct"));
             if (Store.getB("blockQuic", true)) rules.put(new JSONObject().put("network", "udp").put("port", 443).put("action", "reject"));
         }
 
+        // sing-box 1.12+ DNS schema: numeric resolver IP avoids bootstrap DNS recursion.
+        // DNS is detoured through the selected proxy so app DNS queries do not leak directly.
+        JSONObject dnsServer = new JSONObject()
+                .put("type", "udp")
+                .put("tag", "dns-main")
+                .put("server", DnsManager.primary())
+                .put("server_port", 53)
+                .put("detour", "proxy");
+        JSONObject dns = new JSONObject()
+                .put("servers", arr(dnsServer))
+                .put("final", "dns-main");
+
         return new JSONObject()
                 .put("log", new JSONObject().put("level", "error"))
+                .put("dns", dns)
                 .put("inbounds", arr(new JSONObject().put("type", "socks").put("tag", "in").put("listen", "127.0.0.1").put("listen_port", port)))
                 .put("outbounds", arr(o, new JSONObject().put("type", "direct").put("tag", "direct")))
                 .put("route", new JSONObject().put("rules", rules).put("final", "proxy"));

@@ -3,6 +3,8 @@ package com.abulix.vpn;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -14,6 +16,7 @@ import android.widget.EditText;
 import android.widget.Spinner;
 import android.widget.ArrayAdapter;
 import android.widget.TextView;
+import android.widget.ScrollView;
 import android.widget.LinearLayout;
 import com.google.zxing.integration.android.IntentIntegrator;
 import org.json.JSONArray;
@@ -40,6 +43,7 @@ final class SubsPage {
     private SubsPage() { }
 
     static final int REQ_GALLERY = 7711;
+    static final int REQ_CAMERA = 7712;
     private static final Set<String> OPEN = new HashSet<>();
     private static final Map<String, LinearLayout> CONT = new HashMap<>();
     private static volatile boolean running;
@@ -143,7 +147,7 @@ final class SubsPage {
         iconMenu(a, "افزودن", new int[]{IconBtn.T_CAMERA, IconBtn.T_IMAGE, IconBtn.T_CLIP, IconBtn.T_PEN, IconBtn.T_BOLT, IconBtn.T_PLUS},
                 new String[]{"اسکن QR با دوربین", "QR از گالری", "از کلیپ‌بورد", "افزودن دستی", "گرفتن از MahsaNG", "افزودن پروکسی با IP و پورت"},
                 new Runnable[]{
-                        () -> new IntentIntegrator(a).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt("QR").setBeepEnabled(false).setOrientationLocked(false).initiateScan(),
+                        () -> scanQr(a),
                         () -> { Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"); a.startActivityForResult(Intent.createChooser(i, "QR"), REQ_GALLERY); },
                         a::importClipboard,
                         () -> manualDialog(a),
@@ -151,6 +155,30 @@ final class SubsPage {
                                 new String[]{"MCI (همراه اول)", "MTN (ایرانسل)", "هر دو"},
                                 new Runnable[]{() -> a.addMahsa("mci"), () -> a.addMahsa("mtn"), () -> { a.addMahsa("mci"); a.addMahsa("mtn"); }}),
                         () -> proxyDialog(a)});
+    }
+
+    static void scanQr(MainActivity a) {
+        if (Build.VERSION.SDK_INT >= 23 && a.checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            a.requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA);
+            return;
+        }
+        launchQrCamera(a);
+    }
+
+    static void launchQrCamera(MainActivity a) {
+        try {
+            new IntentIntegrator(a)
+                    .setCaptureActivity(com.journeyapps.barcodescanner.CaptureActivity.class)
+                    .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                    .setPrompt("دوربین را روی QR کانفیگ نگه دار")
+                    .setBeepEnabled(false)
+                    .setBarcodeImageEnabled(false)
+                    .setOrientationLocked(false)
+                    .initiateScan();
+        } catch (Throwable t) {
+            Diag.e("QR camera launch: " + t);
+            a.toast("باز کردن دوربین ممکن نشد؛ مجوز دوربین یا در دسترس بودن سخت‌افزار دوربین را بررسی کن.");
+        }
     }
 
     private static void proxyDialog(final MainActivity a) {
@@ -225,7 +253,7 @@ final class SubsPage {
         IconBtn t1 = new IconBtn(a, IconBtn.T_SPEED), t2 = new IconBtn(a, IconBtn.T_SORT), t3 = new IconBtn(a, IconBtn.T_BOLT), t4 = new IconBtn(a, IconBtn.T_REFRESH);
         t1.setOnClickListener(v -> test(a, allLinks()));
         t2.setOnClickListener(v -> iconMenu(a, "↕", new int[]{IconBtn.T_SPEED, IconBtn.T_SHARE, IconBtn.T_PEN, IconBtn.T_LOG},
-                new String[]{"ریل دیلی", "پینگ", "نام", "پروتکل"},
+                new String[]{"کمترین ریل‌دیلی", "کمترین پینگ سرور", "نام", "پروتکل"},
                 new Runnable[]{() -> sortBy(a, 0), () -> sortBy(a, 1), () -> sortBy(a, 2), () -> sortBy(a, 3)}));
         t3.setOnClickListener(v -> a.selectFastest());
         t4.setOnClickListener(v -> { t4.spin(); a.toast("…"); a.refreshSubs(true); });
@@ -354,6 +382,9 @@ final class SubsPage {
 
     /** ردیف‌های کانفیگ یک بخش (مرتب‌شده طبق انتخاب کاربر) */
     static void fill(final MainActivity a, LinearLayout cont, List<JSONObject> list) {
+        final ScrollView ownerScroll = findScroll(cont);
+        final int keepY = ownerScroll == null ? 0 : ownerScroll.getScrollY();
+        final int keepX = ownerScroll == null ? 0 : ownerScroll.getScrollX();
         cont.removeAllViews();
         final int mode = Store.getI("sort", 0);
         List<JSONObject> sorted = new ArrayList<>(list);
@@ -393,9 +424,27 @@ final class SubsPage {
             });
             row.setOnLongClickListener(v -> { configMenu(a, link, name); return true; });
             cont.addView(row, a.lp(-1, -2, 0, 0, 0, 0, 6));
-            if (Th.anim() && idx < 14) { row.setAlpha(0f); row.setTranslationX(a.dp(idx % 2 == 0 ? 24 : -24)); row.animate().alpha(1f).translationX(0).setStartDelay(idx * 30L).setDuration(240).start(); }
+            if (Th.anim() && idx < 22) {
+                row.setAlpha(0f);
+                row.setTranslationY(a.dp(18));
+                row.setScaleX(.97f);
+                row.setScaleY(.97f);
+                row.animate().alpha(1f).translationY(0).scaleX(1f).scaleY(1f)
+                        .setStartDelay(Math.min(idx, 16) * 28L).setDuration(400)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.05f)).start();
+            }
             idx++;
         }
+        if (ownerScroll != null) ownerScroll.post(() -> ownerScroll.scrollTo(keepX, keepY));
+    }
+
+    private static ScrollView findScroll(View view) {
+        android.view.ViewParent parent = view.getParent();
+        while (parent instanceof View) {
+            if (parent instanceof ScrollView) return (ScrollView) parent;
+            parent = parent.getParent();
+        }
+        return null;
     }
 
     static void configMenu(final MainActivity a, final String link, final String name) {
@@ -426,7 +475,7 @@ final class SubsPage {
             try {
                 final BlockingQueue<Integer> ports = new LinkedBlockingQueue<>();
                 for (int p = 10821; p <= 10826; p++) ports.add(p);
-                int workers = Store.getB("batterySaver", true) ? 3 : 6;
+                int workers = Store.getB("batterySaver", true) ? 4 : 6;
                 ExecutorService ex = Executors.newFixedThreadPool(workers);
                 for (final String l : links) {
                     ex.execute(() -> {
