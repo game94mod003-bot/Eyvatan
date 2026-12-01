@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId 'com.abulix.vpn'
-        minSdk 24
+        minSdk 29
         targetSdk 35
         versionCode runNumber
         versionName "1.0.${runNumber}"
@@ -21,18 +21,19 @@ android {
 
     buildFeatures { buildConfig true }
 
-    signingConfigs {
-        abulix {
-            // کلید ثابت: همه‌ی نسخه‌ها با یک امضا ساخته می‌شوند تا روی هم آپدیت شوند.
-            // برای کلید شخصی خودت: Secrets مخزن (KS_PASS) را بگذار، یا فایل app/abulix.jks را عوض کن.
-            storeFile file('abulix.jks')
-            storePassword System.getenv('KS_PASS') ?: 'abulix2026'
-            keyAlias 'abulix'
-            keyPassword System.getenv('KS_PASS') ?: 'abulix2026'
-            enableV1Signing true
-            enableV2Signing true
-            enableV3Signing true
-            enableV4Signing true
+    // کلید خصوصی هرگز داخل مخزن قرار نمی‌گیرد؛ فقط از GitHub Actions Secrets خوانده می‌شود.
+    if (file('abulix.jks').exists() && System.getenv('KS_PASS')) {
+        signingConfigs {
+            abulix {
+                storeFile file('abulix.jks')
+                storePassword System.getenv('KS_PASS')
+                keyAlias 'abulix'
+                keyPassword System.getenv('KS_PASS')
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+                enableV4Signing true
+            }
         }
     }
 
@@ -40,11 +41,11 @@ android {
         release {
             minifyEnabled false
             shrinkResources false
-            signingConfig signingConfigs.abulix
+            if (file('abulix.jks').exists() && System.getenv('KS_PASS')) {
+                signingConfig signingConfigs.abulix
+            }
         }
-        debug {
-            signingConfig signingConfigs.abulix
-        }
+        debug { }
     }
 
     compileOptions {

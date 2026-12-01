@@ -1,10 +1,10 @@
 .gradle/
 build/
+**/build/
 local.properties
 .idea/
 *.iml
 *.apk
-
-# keep the signing key so every build is signed the same
-!app/abulix.jks
+*.jks
 app/src/main/jniLibs/
+dist/

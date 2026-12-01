@@ -270,14 +270,19 @@ class TabIcon extends View {
                 c.drawLine(8.5f * u, 13.2f * u, 15.5f * u, 17.3f * u, p);
                 break;
             }
-            default: { // تنظیمات
+            case 5: { // تنظیمات
                 c.drawCircle(12 * u, 12 * u, 3.4f * u, p);
                 for (int k = 0; k < 8; k++) {
                     double a = Math.PI * k / 4;
                     c.drawLine((float) (12 * u + Math.cos(a) * 6.8f * u), (float) (12 * u + Math.sin(a) * 6.8f * u),
                             (float) (12 * u + Math.cos(a) * 9.5f * u), (float) (12 * u + Math.sin(a) * 9.5f * u), p);
                 }
-                c.drawCircle(12 * u, 12 * u, 6.8f * u, p);
+                c.drawCircle(12 * u, 12 * u, 6.8f * u, p); break;
+            }
+            default: { // گیم‌پد
+                c.drawRoundRect(new RectF(2.5f * u, 7 * u, 21.5f * u, 18.5f * u), 5 * u, 5 * u, p);
+                c.drawLine(7 * u, 10 * u, 7 * u, 15 * u, p); c.drawLine(4.5f * u, 12.5f * u, 9.5f * u, 12.5f * u, p);
+                c.drawCircle(16 * u, 11 * u, 1.1f * u, p); c.drawCircle(19 * u, 14 * u, 1.1f * u, p);
             }
         }
     }

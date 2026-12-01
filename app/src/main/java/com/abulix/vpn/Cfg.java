@@ -162,13 +162,29 @@ final class Cfg {
                 int a0 = rest.lastIndexOf('@');
                 if (a0 >= 0) {
                     ui = rest.substring(0, a0); hp = rest.substring(a0 + 1);
-                    if (!ui.contains(":")) { try { ui = b64(dec(ui)); } catch (Exception e) { ui = dec(ui); } } else ui = dec(ui);
+                    if (!ui.contains(":")) { try { ui = b64(dec(ui)); } catch (Exception e) { ui = dec(ui); } }
                 }
                 int c0 = ui.indexOf(':');
-                if (c0 >= 0) { n.id = ui.substring(0, c0); n.q.put("pw", ui.substring(c0 + 1)); } else n.id = ui;
+                if (c0 >= 0) { n.id = dec(ui.substring(0, c0)); n.q.put("pw", dec(ui.substring(c0 + 1))); }
+                else n.id = dec(ui);
                 hostPort(n, hp);
                 norm(n);
                 return n.host.isEmpty() ? null : n;
+            }
+
+            if (sch.equals("http")) {
+                n.proto = "http"; n.port = 8080;
+                String ui = "", hp = rest;
+                int a0 = rest.lastIndexOf('@');
+                if (a0 >= 0) {
+                    ui = rest.substring(0, a0); hp = rest.substring(a0 + 1);
+                    int c0 = ui.indexOf(':');
+                    if (c0 >= 0) { n.id = dec(ui.substring(0, c0)); n.q.put("pw", dec(ui.substring(c0 + 1))); }
+                    else n.id = dec(ui);
+                }
+                hostPort(n, hp);
+                norm(n);
+                return n.host.isEmpty() || n.port < 1 || n.port > 65535 ? null : n;
             }
             int at = rest.lastIndexOf('@');
             if (at < 0) return null;
@@ -417,10 +433,16 @@ final class Cfg {
                 o.put("protocol", "socks").put("settings", new JSONObject().put("servers", arr(sv)));
                 break;
             }
+            case "http": {
+                JSONObject sv = new JSONObject().put("address", n.a()).put("port", n.port);
+                if (!n.id.isEmpty()) sv.put("users", arr(new JSONObject().put("user", n.id).put("pass", n.g("pw"))));
+                o.put("protocol", "http").put("settings", new JSONObject().put("servers", arr(sv)));
+                break;
+            }
             default: throw new Exception("پروتکل " + n.proto + " با Xray پشتیبانی نمی‌شود");
         }
-        if (!n.proto.equals("ss") && !n.proto.equals("socks")) o.put("streamSettings", xrayStream(n));
-        if (!test && (Store.getB("mux", false) || saver()) && n.g("flow").isEmpty() && !n.g("net").equals("grpc") && !n.g("net").equals("xhttp") && !n.proto.equals("socks"))
+        if (!n.proto.equals("ss") && !n.proto.equals("socks") && !n.proto.equals("http")) o.put("streamSettings", xrayStream(n));
+        if (!test && (Store.getB("mux", false) || saver()) && n.g("flow").isEmpty() && !n.g("net").equals("grpc") && !n.g("net").equals("xhttp") && !n.proto.equals("socks") && !n.proto.equals("http"))
             o.put("mux", new JSONObject().put("enabled", true).put("concurrency", 8));
 
         JSONArray rules = new JSONArray();
@@ -460,7 +482,7 @@ final class Cfg {
         }
         JSONObject dnsObj = untrusted
                 ? new JSONObject().put("servers", arr("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")).put("queryStrategy", "UseIPv4")
-                : new JSONObject().put("servers", arr("1.1.1.1", "8.8.8.8")).put("queryStrategy", "UseIPv4");
+                : new JSONObject().put("servers", arr(DnsManager.primary())).put("queryStrategy", "UseIPv4");
         JSONObject inbound = new JSONObject().put("tag", "socks").put("listen", "127.0.0.1").put("port", port)
                 .put("protocol", "socks").put("settings", new JSONObject().put("udp", true).put("auth", "noauth"));
         boolean needSniff = untrusted || pro() || Store.getB("directIr", true) || Store.getB("blockAds", true) || Store.getB("blockTrackers", true) || saver() || Store.getB("blockUpdates", false);
@@ -529,6 +551,10 @@ final class Cfg {
             case "anytls": o.put("type", "anytls").put("password", n.id); break;
             case "socks":
                 o.put("type", "socks").put("version", "5");
+                if (!n.id.isEmpty()) o.put("username", n.id).put("password", n.g("pw"));
+                break;
+            case "http":
+                o.put("type", "http");
                 if (!n.id.isEmpty()) o.put("username", n.id).put("password", n.g("pw"));
                 break;
             default: throw new Exception("پروتکل پشتیبانی نمی‌شود");

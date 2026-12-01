@@ -39,13 +39,18 @@ final class Store {
                 putA("cfgs", out);
             }
             if (v < 3) putB("smart", false);   // v3: اتصال هوشمند فقط اختیاری
-            putI("schema", 3);
+            if (v < 4) {
+                // v4: اگر کاربر قبلاً DNS را دستی انتخاب کرده بود، انتخابش حفظ شود؛ کاربران جدید روی خودکار باشند.
+                if (!p.contains("dnsAuto")) putB("dnsAuto", !p.contains("dns"));
+                if (!p.contains("mtu")) putI("mtu", 1500);
+            }
+            putI("schema", 4);
         } catch (Throwable ignored) { }
     }
 
     /** بازنشانی تنظیمات (اشتراک‌ها، کانفیگ‌ها و آمار مصرف دست نمی‌خورند) */
     static void resetSettings() {
-        java.util.Set<String> keep = new java.util.HashSet<>(java.util.Arrays.asList("subs", "cfgs", "sel", "apps", "directApps", "totUp", "totDn", "dayUp", "dayDn", "day"));
+        java.util.Set<String> keep = new java.util.HashSet<>(java.util.Arrays.asList("subs", "cfgs", "sel", "apps", "directApps", "totUp", "totDn", "dayUp", "dayDn", "day", "firstSetupDone"));
         SharedPreferences.Editor e = p.edit();
         for (String k : new java.util.ArrayList<>(p.getAll().keySet())) if (!keep.contains(k)) e.remove(k);
         e.apply();

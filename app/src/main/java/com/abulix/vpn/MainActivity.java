@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -18,6 +19,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -76,18 +78,122 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Store.init(this);
-        try { tf = Typeface.createFromAsset(getAssets(), "Vazirmatn.ttf"); } catch (Exception ignored) { }
+        try { tf = Typeface.createFromAsset(getAssets(), "Vazirmatn.ttf"); }
+        catch (Exception ignored) { tf = Typeface.create("sans-serif-rounded", Typeface.NORMAL); }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
         buildUi();
         if (Store.getI("updHours", 3) > 0 && subsDue()) refreshSubs(false);
         boolean crashed = showLastCrash();
-        if (System.currentTimeMillis() - Store.getL("updChecked", 0) > 24L * 3600_000L) h.postDelayed(() -> UpdateCheck.run(this, false), 4000);
-        // تبلیغ ۵ ثانیه‌ای اول برنامه (فقط یک بار در هر اجرا)
-        if (!crashed && b == null && !launchAdShown) {
-            launchAdShown = true;
-            h.postDelayed(() -> { if (!isFinishing()) AdUi.show(this, AdUi.LAUNCH_MS, null); }, 400);
+        final boolean firstSetup = !Store.getB("firstSetupDone", false);
+        if (System.currentTimeMillis() - Store.getL("updChecked", 0) > 24L * 3600_000L)
+            h.postDelayed(() -> { if (!isFinishing()) UpdateCheck.run(this, false); }, firstSetup ? 25_000 : 4000);
+        final boolean showLaunchAd = !crashed && b == null && !launchAdShown;
+        if (showLaunchAd) launchAdShown = true;
+        if (firstSetup) h.postDelayed(() -> showFirstRunSetup(showLaunchAd), 350);
+        else if (showLaunchAd) h.postDelayed(() -> { if (!isFinishing()) AdUi.show(this, AdUi.LAUNCH_MS, null); }, 400);
+    }
+
+    /** One-time 20-second first-run preparation screen with real local preflight checks. */
+    private void showFirstRunSetup(final boolean showLaunchAd) {
+        if (isFinishing() || isDestroyed()) return;
+        final android.app.Dialog dialog = new android.app.Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        panel.setPadding(dp(22), dp(22), dp(22), dp(18));
+        panel.setBackground(shape(Th.bg2(), Th.a1(), 22));
+        TextView title = tv("به ابولیکس خوش آمدی", 21, Th.a1(), true);
+        title.setGravity(Gravity.CENTER);
+        panel.addView(title, lp(-1, -2, 0, 0, 0, 0, 8));
+        TextView subtitle = tv("در حال بررسی و آماده‌سازی اولیه", 13, MUTED, false);
+        subtitle.setGravity(Gravity.CENTER);
+        panel.addView(subtitle, lp(-1, -2, 0, 0, 0, 0, 16));
+        android.widget.ProgressBar progress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100); progress.setProgress(0);
+        if (Build.VERSION.SDK_INT >= 21) progress.setProgressTintList(ColorStateList.valueOf(Th.a1()));
+        panel.addView(progress, lp(-1, dp(9), 0, 0, 0, 0, 12));
+        TextView percent = tv("۰٪", 14, TXT, true); percent.setGravity(Gravity.CENTER);
+        panel.addView(percent, lp(-1, -2, 0, 0, 0, 0, 8));
+        TextView status = tv("شروع بررسی اجزای برنامه…", 12, MUTED, false);
+        status.setGravity(Gravity.CENTER); status.setMinHeight(dp(42));
+        panel.addView(status, lp(-1, -2, 0, 0, 0, 0, 8));
+        TextView detail = tv("این مرحله فقط یک‌بار اجرا می‌شود.", 11, MUTED, false);
+        detail.setGravity(Gravity.CENTER);
+        panel.addView(detail, lp(-1, -2, 0, 0, 0, 0, 0));
+        dialog.setContentView(panel);
+        dialog.setCancelable(false);
+        dialog.setOnKeyListener((d, key, event) -> key == android.view.KeyEvent.KEYCODE_BACK);
+        android.view.Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setLayout((int)(getResources().getDisplayMetrics().widthPixels * .88f), -2);
+            window.setGravity(Gravity.CENTER);
         }
+        dialog.show();
+        if (dialog.getWindow() != null) dialog.getWindow().setLayout((int)(getResources().getDisplayMetrics().widthPixels * .88f), -2);
+        panel.setScaleX(.92f); panel.setScaleY(.92f); panel.setAlpha(0f);
+        panel.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(420)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.25f)).start();
+
+        final String[] stages = {
+                "بررسی نسخه اندروید و سازگاری دستگاه…",
+                "آماده‌سازی فهرست ۵۰ سرور DNS…",
+                "بررسی فایل‌های هسته Xray و sing-box…",
+                "بررسی پل تونل و کتابخانه‌های شبکه…",
+                "ساخت فهرست برنامه‌ها و آماده‌سازی انتخاب بازی…",
+                "تنظیم بهینه‌سازی باتری و رابط کاربری…",
+                "نهایی‌سازی تنظیمات اولیه ابولیکس…"
+        };
+        final String[] result = {"در حال اجرای بررسی‌های محلی…"};
+        final boolean[] checked = {false};
+        new Thread(() -> {
+            try {
+                int sdk = Build.VERSION.SDK_INT;
+                int dnsCount = DnsManager.SERVERS.length;
+                java.util.Set<String> dnsSeen = new java.util.HashSet<>();
+                int validDns = 0;
+                for (DnsManager.Server dns : DnsManager.SERVERS) {
+                    if (DnsManager.isValidIpv4(dns.ip) && dnsSeen.add(dns.ip)) validDns++;
+                }
+                String nativeDir = getApplicationInfo().nativeLibraryDir;
+                boolean xray = new java.io.File(nativeDir, "libxray.so").isFile();
+                boolean sing = new java.io.File(nativeDir, "libsingbox.so").isFile();
+                boolean hev = new java.io.File(nativeDir, "libhev-socks5-tunnel.so").isFile();
+                int apps = getPackageManager().getInstalledApplications(0).size();
+                boolean bridge;
+                try { Class.forName("com.abulix.vpn.TProxyService"); bridge = true; }
+                catch (Throwable e) { bridge = false; }
+                result[0] = "Android " + sdk + "  •  " + validDns + "/" + dnsCount + " DNS معتبر و یکتا  •  " + apps + " برنامه\n"
+                        + "ABI: " + android.os.Build.SUPPORTED_ABIS[0] + "\n"
+                        + (xray ? "✓ Xray" : "✕ Xray") + "   " + (sing ? "✓ sing-box" : "اختیاری: sing-box")
+                        + "   " + (hev && bridge ? "✓ تونل" : "✕ تونل");
+            } catch (Throwable t) { result[0] = "بررسی اولیه انجام شد؛ برخی اطلاعات دستگاه در دسترس نبود."; }
+            checked[0] = true;
+        }, "abulix-first-check").start();
+
+        final long started = SystemClock.elapsedRealtime();
+        h.post(new Runnable() {
+            @Override public void run() {
+                if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
+                long elapsed = SystemClock.elapsedRealtime() - started;
+                int pct = (int)Math.min(100, elapsed * 100L / 20_000L);
+                progress.setProgress(pct);
+                percent.setText(pct + "٪");
+                int stage = Math.min(stages.length - 1, (int)(elapsed / 2850L));
+                status.setText(stages[stage]);
+                if (checked[0] && elapsed >= 15_000) detail.setText(result[0]);
+                else detail.setText("آماده‌سازی مرحله " + (stage + 1) + " از " + stages.length);
+                if (elapsed >= 20_000) {
+                    Store.putB("firstSetupDone", true);
+                    try { dialog.dismiss(); } catch (Throwable ignored) { }
+                    if (showLaunchAd && !isFinishing()) AdUi.show(MainActivity.this, AdUi.LAUNCH_MS, null);
+                    return;
+                }
+                h.postDelayed(this, 250);
+            }
+        });
     }
 
     private static String readFile(java.io.File f) {
@@ -121,7 +227,7 @@ public class MainActivity extends Activity {
     private final Runnable tickR = new Runnable() {
         @Override public void run() {
             try { tick(); } catch (Throwable t) { Diag.e("tick: " + t); }
-            h.postDelayed(this, 1000);
+            h.postDelayed(this, Store.getB("batterySaver", true) ? 2000 : 1000);
         }
     };
     @Override protected void onResume() { super.onResume(); usageVer = -1; h.post(tickR); }
@@ -304,8 +410,8 @@ public class MainActivity extends Activity {
         tabbar = new LinearLayout(this);
         tabbar.setBackgroundColor(0x33000000);
         tabbar.setPadding(dp(6), dp(6), dp(6), dp(6));
-        String[] nm = {"خانه", "اشتراک", "آمار", "برنامه‌ها", "پروکسی", "تنظیمات"};
-        for (int i = 0; i < 6; i++) {
+        String[] nm = {"خانه", "اشتراک", "آمار", "برنامه‌ها", "پروکسی", "تنظیمات", "بازی"};
+        for (int i = 0; i < 7; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
@@ -353,6 +459,7 @@ public class MainActivity extends Activity {
                 case 3: page = appsPage(); break;
                 case 4: page = proxyPage(); break;
                 case 5: page = settingsPage(); break;
+                case 6: page = gamePage(); break;
                 default: page = homePage();
             }
         } catch (Throwable t) {   // خطای ساخت صفحه برنامه را نمی‌بندد؛ متن خطا با راه‌حل نشان داده می‌شود
@@ -471,6 +578,11 @@ public class MainActivity extends Activity {
         c2.addView(spr, lp(-1, -2, 0, 0, 6, 0, 0));
         c2.setOnClickListener(v -> showTab(2));
         in.addView(c2);
+        LinearLayout game = card();
+        game.addView(tv("🎮 بوستینگ بازی", 16, Th.a1(), true));
+        game.addView(tv("فقط بازی انتخابی از تونل عبور می‌کند؛ بقیه‌ی برنامه‌ها مستقیم می‌مانند.", 11, MUTED, false), lp(-1, -2, 0, 4, 0, 0, 8));
+        game.addView(btn(Store.getB("gameMode", false) ? "مدیریت بازی فعال" : "انتخاب بازی و شروع", v -> showTab(6)));
+        in.addView(game);
         in.addView(quotaCard());
         return scroll(in);
     }
@@ -1120,7 +1232,7 @@ public class MainActivity extends Activity {
     }
 
     // ===================== APPS =====================
-    static final class AppInfo { String label, pkg; Drawable icon; ResolveInfo ri; }
+    static final class AppInfo { String label, pkg; Drawable icon; ApplicationInfo ai; boolean system; }
     private final List<AppInfo> allApps = new ArrayList<>(), shown = new ArrayList<>();
     private final Set<String> selApps = new HashSet<>();
     private BaseAdapter adapter;
@@ -1134,6 +1246,7 @@ public class MainActivity extends Activity {
         LinearLayout c = card();
         perAppSw = sw("فقط برنامه‌های انتخابی تونل شوند", "", "perApp", false, () -> { updateAppsInfo(); scheduleReload(); });
         c.addView(perAppSw);
+        c.addView(sw("نمایش برنامه‌های سیستمی اندروید", "", "showSystemApps", false, () -> filterApps("")));
         appsInfo = tv("", 12, MUTED, false);
         c.addView(appsInfo);
         v.addView(c);
@@ -1164,7 +1277,7 @@ public class MainActivity extends Activity {
                 Object[] hv = (Object[]) row.getTag();
                 iv = (ImageView) hv[0]; t = (TextView) hv[1]; ck = (CheckBox) hv[2];
                 final AppInfo a = shown.get(i);
-                if (a.icon == null) { try { a.icon = a.ri.loadIcon(getPackageManager()); } catch (Exception ignored) { } }
+                if (a.icon == null) { try { a.icon = getPackageManager().getApplicationIcon(a.ai); } catch (Exception ignored) { a.icon = getPackageManager().getDefaultActivityIcon(); } }
                 iv.setImageDrawable(a.icon);
                 t.setText(a.label);
                 ck.setChecked(selApps.contains(a.pkg));
@@ -1190,14 +1303,17 @@ public class MainActivity extends Activity {
         if (allApps.isEmpty()) {
             new Thread(() -> {
                 PackageManager pm = getPackageManager();
-                Intent mi = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
                 Map<String, AppInfo> m = new HashMap<>();
-                for (ResolveInfo ri : pm.queryIntentActivities(mi, 0)) {
-                    String pk = ri.activityInfo.packageName;
-                    if (pk.equals(getPackageName()) || m.containsKey(pk)) continue;
-                    AppInfo a = new AppInfo(); a.pkg = pk; a.ri = ri; a.label = ri.loadLabel(pm).toString();
-                    m.put(pk, a);
-                }
+                try {
+                    for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
+                        String pk = ai.packageName;
+                        if (pk.equals(getPackageName()) || m.containsKey(pk)) continue;
+                        AppInfo a = new AppInfo(); a.pkg = pk; a.ai = ai;
+                        a.label = String.valueOf(pm.getApplicationLabel(ai));
+                        a.system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+                        m.put(pk, a);
+                    }
+                } catch (Throwable e) { Diag.e("installed apps scan: " + e); }
                 final List<AppInfo> l = new ArrayList<>(m.values());
                 Collections.sort(l, (x, y) -> x.label.compareToIgnoreCase(y.label));
                 runOnUiThread(() -> { allApps.clear(); allApps.addAll(l); filterApps(se.getText().toString()); });
@@ -1222,7 +1338,8 @@ public class MainActivity extends Activity {
     private void filterApps(String q) {
         q = q.trim().toLowerCase();
         shown.clear();
-        for (AppInfo a : allApps) if (q.isEmpty() || a.label.toLowerCase().contains(q) || a.pkg.contains(q)) shown.add(a);
+        boolean showSystem = Store.getB("showSystemApps", false);
+        for (AppInfo a : allApps) if ((showSystem || !a.system) && (q.isEmpty() || a.label.toLowerCase(Locale.ROOT).contains(q) || a.pkg.toLowerCase(Locale.ROOT).contains(q))) shown.add(a);
         Collections.sort(shown, (x, y) -> {
             boolean sx = selApps.contains(x.pkg), sy = selApps.contains(y.pkg);
             if (sx != sy) return sx ? -1 : 1;
@@ -1236,6 +1353,161 @@ public class MainActivity extends Activity {
         LinearLayout in = new LinearLayout(this);
         proxyRefresh = ProxyUi.build(this, in);
         return scroll(in);
+    }
+
+    // ===================== DNS / GAME / PROXY HELPERS =====================
+    private String dnsStatusText() {
+        String ip = DnsManager.primary();
+        if (Store.getB("dnsAuto", true)) {
+            int ms = Store.getI("dnsAutoMs", -1);
+            return "حالت: خودکار  •  DNS فعلی: " + ip + (ms > 0 ? "  •  " + ms + " ms" : "  •  پس از اتصال سنجیده می‌شود");
+        }
+        return "حالت: دستی  •  DNS انتخابی: " + ip;
+    }
+
+    private void restartVpnForSettings(String what) {
+        if (AbulixVpnService.state == 2) {
+            toast("اعمال " + what + "؛ اتصال دوباره ساخته می‌شود…");
+            stopVpn();
+            h.postDelayed(() -> { if (!isFinishing()) startVpn(); }, 2100);
+        } else toast("تنظیم ذخیره شد؛ در اتصال بعدی اعمال می‌شود");
+    }
+
+    private void showDnsCatalog() {
+        String[] rows = new String[DnsManager.SERVERS.length];
+        for (int i = 0; i < rows.length; i++) rows[i] = DnsManager.SERVERS[i].toString();
+        new AlertDialog.Builder(this).setTitle("انتخاب DNS دستی (۵۰ سرور)")
+                .setItems(rows, (d, which) -> {
+                    DnsManager.Server s = DnsManager.SERVERS[which];
+                    Store.putB("malwareDns", false);
+                    Store.putB("dnsAuto", false); Store.putS("dns", s.ip);
+                    toast("DNS انتخاب شد: " + s.ip);
+                    restartVpnForSettings("DNS");
+                    if (tab == 5) showTab(5);
+                }).setNegativeButton("بستن", null).show();
+    }
+
+    private void addCustomDns() {
+        EditText ip = edit("IPv4 مانند 1.1.1.1");
+        ip.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        new AlertDialog.Builder(this).setTitle("DNS اختصاصی") .setMessage("آدرس IPv4 سرور DNS را وارد کن")
+                .setView(ip).setPositiveButton("ذخیره", (d, w) -> {
+                    String value = ip.getText().toString().trim();
+                    if (!DnsManager.isValidIpv4(value)) { toast("آدرس IPv4 معتبر نیست"); return; }
+                    Store.putB("malwareDns", false);
+                    Store.putB("dnsAuto", false); Store.putS("dns", value);
+                    toast("DNS سفارشی ذخیره شد: " + value);
+                    restartVpnForSettings("DNS");
+                    if (tab == 5) showTab(5);
+                }).setNegativeButton("لغو", null).show();
+    }
+
+    private void startGameMode(String pkg, String label) {
+        if (!Store.getB("gameBackupSaved", false)) {
+            Store.putS("gameBackupApps", Store.getS("apps", ""));
+            Store.putB("gameBackupPer", Store.getB("perApp", false));
+            Store.putS("gameBackupDirect", Store.getS("directApps", ""));
+            Store.putB("gameBackupSaved", true);
+        }
+        Store.putS("gamePkg", pkg); Store.putS("gameLabel", label);
+        Store.putS("apps", pkg); Store.putB("perApp", true); Store.putB("gameMode", true);
+        Set<String> direct = AppStats.directSet(); direct.remove(pkg); AppStats.saveDirect(direct);
+        AppStats.blocked.remove(pkg);
+        AbulixVpnService.reload(this);
+        toast("حالت بازی فعال شد؛ فقط " + label + " از VPN عبور می‌کند");
+        showTab(6);
+    }
+
+    private void stopGameMode() {
+        if (Store.getB("gameBackupSaved", false)) {
+            Store.putS("apps", Store.getS("gameBackupApps", ""));
+            Store.putB("perApp", Store.getB("gameBackupPer", false));
+            Store.putS("directApps", Store.getS("gameBackupDirect", ""));
+        }
+        Store.putB("gameMode", false); Store.putB("gameBackupSaved", false);
+        AppStats.blocked.remove(Store.getS("gamePkg", ""));
+        AbulixVpnService.reload(this);
+        toast("حالت بازی خاموش شد؛ تنظیمات قبلی برنامه‌ها برگشت");
+        showTab(6);
+    }
+
+    private View gamePage() {
+        LinearLayout in = new LinearLayout(this); in.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout header = card();
+        boolean active = Store.getB("gameMode", false);
+        String selected = Store.getS("gameLabel", "بازی انتخاب نشده");
+        header.addView(tv("🎮 بوستینگ بازی", 19, Th.a1(), true));
+        header.addView(tv(active ? "فعال: " + selected : "یک بازی انتخاب کن تا فقط همان برنامه داخل تونل باشد", 12, active ? Th.a1() : MUTED, false), lp(-1, -2, 0, 5, 0, 0, 8));
+        if (active) header.addView(btn("خاموش کردن بوستینگ و بازگرداندن تنظیمات قبلی", v -> stopGameMode()));
+        header.addView(tv("این حالت از قابلیت Per-App VPN اندروید استفاده می‌کند. پینگ، مسیر و کیفیت همچنان به سرور، اپراتور و شبکه وابسته‌اند.", 11, MUTED, false), lp(-1, -2, 0, 8, 0, 0, 0));
+        in.addView(header);
+        EditText search = edit("جستجوی بازی یا نام برنامه…");
+        in.addView(search, lp(-1, -2, 0, 0, 0, 0, 8));
+        ListView list = new ListView(this); list.setDivider(null); list.setVerticalScrollBarEnabled(false);
+        final List<AppInfo> games = new ArrayList<>(), display = new ArrayList<>();
+        BaseAdapter gameAdapter = new BaseAdapter() {
+            @Override public int getCount() { return display.size(); }
+            @Override public Object getItem(int position) { return display.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public View getView(int position, View cv, ViewGroup parent) {
+                LinearLayout row; ImageView icon; TextView title, pkgView;
+                if (cv == null) {
+                    row = new LinearLayout(MainActivity.this); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(8), dp(7), dp(8), dp(7));
+                    icon = new ImageView(MainActivity.this); row.addView(icon, lp(dp(42), dp(42), 0, 0, 0, 10, 0));
+                    LinearLayout texts = new LinearLayout(MainActivity.this); texts.setOrientation(LinearLayout.VERTICAL);
+                    title = tv("", 14, TXT, true); pkgView = tv("", 10, MUTED, false);
+                    texts.addView(title); texts.addView(pkgView); row.addView(texts, lp(0, -2, 1, 0, 0, 4, 0));
+                    row.addView(tv("انتخاب  ›", 11, Th.a1(), true)); row.setTag(new Object[]{icon, title, pkgView});
+                } else row = (LinearLayout) cv;
+                Object[] views = (Object[]) row.getTag(); icon = (ImageView) views[0]; title = (TextView) views[1]; pkgView = (TextView) views[2];
+                AppInfo a = display.get(position);
+                try { icon.setImageDrawable(getPackageManager().getApplicationIcon(a.ai)); } catch (Throwable ignored) { icon.setImageResource(android.R.drawable.sym_def_app_icon); }
+                title.setText(a.label); pkgView.setText(a.pkg);
+                row.setOnClickListener(v -> new AlertDialog.Builder(MainActivity.this).setTitle("فعال‌سازی تونل بازی")
+                        .setMessage("فقط ترافیک «" + a.label + "» از VPN عبور کند؟ سایر برنامه‌ها از تونل خارج می‌شوند.")
+                        .setPositiveButton("فعال کن", (d, w) -> startGameMode(a.pkg, a.label)).setNegativeButton("لغو", null).show());
+                return row;
+            }
+        };
+        list.setAdapter(gameAdapter); in.addView(list, new LinearLayout.LayoutParams(-1, 0, 1f));
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int st, int count, int after) { }
+            public void onTextChanged(CharSequence s, int st, int before, int count) { }
+            public void afterTextChanged(Editable e) {
+                String q = e.toString().trim().toLowerCase(Locale.ROOT); display.clear();
+                for (AppInfo a : games) if (q.isEmpty() || a.label.toLowerCase(Locale.ROOT).contains(q) || a.pkg.toLowerCase(Locale.ROOT).contains(q)) display.add(a);
+                gameAdapter.notifyDataSetChanged();
+            }
+        });
+        new Thread(() -> {
+            List<AppInfo> found = new ArrayList<>();
+            try {
+                PackageManager pm = getPackageManager();
+                for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
+                    if (ai.packageName.equals(getPackageName())) continue;
+                    boolean sys = (ai.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+                    if (sys) continue;
+                    AppInfo a = new AppInfo(); a.ai = ai; a.pkg = ai.packageName; a.label = String.valueOf(pm.getApplicationLabel(ai));
+                    found.add(a);
+                }
+                Collections.sort(found, (a, b) -> {
+                    boolean ag = (a.ai.category == ApplicationInfo.CATEGORY_GAME), bg = (b.ai.category == ApplicationInfo.CATEGORY_GAME);
+                    if (ag != bg) return ag ? -1 : 1;
+                    return a.label.compareToIgnoreCase(b.label);
+                });
+            } catch (Throwable e) { Diag.e("game app scan: " + e); }
+            runOnUiThread(() -> { games.clear(); games.addAll(found); display.clear(); display.addAll(found); gameAdapter.notifyDataSetChanged(); });
+        }, "abulix-game-apps").start();
+        return in;
+    }
+
+    void addProxyConfig(String link) {
+        Cfg.Node node = Cfg.parse(link);
+        if (node == null || (!node.proto.equals("socks") && !node.proto.equals("http"))) { toast("اطلاعات پروکسی معتبر نیست"); return; }
+        putConfigs("", Collections.singletonList(link), false);
+        Store.putS("sel", link);
+        toast("پروکسی " + node.proto.toUpperCase(Locale.ROOT) + " اضافه و انتخاب شد");
+        showTab(1);
     }
 
     // ===================== SETTINGS =====================
@@ -1304,37 +1576,49 @@ public class MainActivity extends Activity {
         c.addView(tv("خاموش = همیشه به همان کانفیگی که خودت انتخاب کرده‌ای وصل می‌شود.", 11, MUTED, false));
         c.addView(choice("حالت سرعت", "speedMode", new String[]{"متعادل", "سریع", "حداکثر"}, new int[]{0, 1, 2}, 1), lp(-1, -2, 0, 6, 0, 0, 0));
         c.addView(sw("فرگمنت TLS (برای شبکه‌هایی که کانفیگ را کند یا قطع می‌کنند)", "", "fragment", false, null));
-        c.addView(choice("MTU تونل (بزرگ‌تر = سریع‌تر)", "mtu", new String[]{"۱۵۰۰ (امن)", "۴۰۰۰ (پیشنهادی)", "۸۵۰۰ (حداکثر سرعت)"}, new int[]{1500, 4000, 8500}, 4000), lp(-1, -2, 0, 6, 0, 0, 0));
+        c.addView(choice("MTU تونل (سازگار با شبکه موبایل)", "mtu", new String[]{"۱۲۸۰", "۱۴۰۰", "۱۵۰۰ (استاندارد)"}, new int[]{1280, 1400, 1500}, 1500), lp(-1, -2, 0, 6, 0, 0, 0));
         c.addView(sw("سایت‌های ایرانی (.ir و سرویس‌های داخلی) مستقیم باشند؛ اصلاً از فیلترشکن رد نشوند", "", "directIr", true, null));
         c.addView(choice("قطع خودکار وقتی صفحه خاموش و بی‌مصرف است", "idleMin", new String[]{"خاموش", "۵ دقیقه", "۱۵ دقیقه", "۳۰ دقیقه", "۶۰ دقیقه"}, new int[]{0, 5, 15, 30, 60}, 0), lp(-1, -2, 0, 6, 0, 0, 0));
-        final String[] dns = {"1.1.1.1", "1.1.1.2", "8.8.8.8", "9.9.9.9", "94.140.14.14", "208.67.222.222", "178.22.122.100"};
-        final String[] dnsN = {"Cloudflare", "Cloudflare (ضدبدافزار)", "Google", "Quad9", "AdGuard (ضدتبلیغ)", "OpenDNS", "شکن"};
-        final TextView dbtn = ghost("", null);
-        int di = Math.max(0, Arrays.asList(dns).indexOf(Store.getS("dns", "1.1.1.1")));
-        dbtn.setText("DNS: " + dnsN[di] + "  (" + dns[di] + ")");
-        dbtn.setOnClickListener(v -> {
-            int k = (Arrays.asList(dns).indexOf(Store.getS("dns", "1.1.1.1")) + 1) % dns.length;
-            Store.putS("dns", dns[k]); dbtn.setText("DNS: " + dnsN[k] + "  (" + dns[k] + ")");
-        });
-        c.addView(dbtn, lp(-1, -2, 0, 6, 0, 0, 0));
+        c.addView(sw("DNS خودکار؛ انتخاب سریع‌ترین پاسخ‌گوی قابل‌دسترسی از ۵۰ سرور", "در شروع اتصال، پاسخ واقعی DNS با UDP سنجیده می‌شود", "dnsAuto", true, () -> {
+            if (Store.getB("dnsAuto", true)) Store.putB("malwareDns", false);
+            restartVpnForSettings("DNS");
+            if (tab == 5) showTab(5);
+        }));
+        TextView dnsCurrent = tv(dnsStatusText(), 11, MUTED, false);
+        c.addView(dnsCurrent, lp(-1, -2, 0, 2, 0, 0, 0));
+        c.addView(ghost("انتخاب دستی از فهرست ۵۰ DNS", v -> showDnsCatalog()), lp(-1, -2, 0, 6, 0, 0, 0));
+        c.addView(ghost("افزودن DNS دلخواه خودم", v -> addCustomDns()), lp(-1, -2, 0, 6, 0, 0, 0));
         c.addView(tv("هسته به‌صورت ترکیبی کار می‌کند: برای هر کانفیگ خودکار بهترین هسته (Xray یا sing-box) انتخاب می‌شود و اگر یکی بالا نیامد، دیگری امتحان می‌شود.", 11, MUTED, false), lp(-1, -2, 0, 8, 0, 0, 0));
         in.addView(c);
 
         // ---- مسدودسازی
         LinearLayout d = section("مسدود کردن تبلیغات و ردیاب‌ها", "تبلیغ‌ها و ردیاب‌ها درجا بسته می‌شوند و اصلاً حجم مصرف نمی‌کنند");
-        d.addView(sw("تبلیغات (بنرها، ویدیوهای تبلیغاتی، شبکه‌های تبلیغاتی ایرانی و خارجی)", "", "blockAds", true, null));
+        d.addView(sw("تبلیغات دامنه‌ای (شبکه‌های تبلیغاتی ایرانی و خارجی)", "مسدودسازی دامنه‌ای؛ حذف تبلیغ داخل ویدئوی YouTube تضمین‌شدنی نیست", "blockAds", true, null));
         d.addView(sw("ردیاب‌ها و آمارگیرها (Analytics، Crashlytics، AppsFlyer و …)", "", "blockTrackers", true, null));
+        d.addView(sw("محافظت DNS از دامنه‌های مخرب (Quad9)", "DNS امنیتی 9.9.9.9؛ انتخاب خودکار/دستی موقتاً کنار می‌رود", "malwareDns", false, () -> {
+            if (Store.getB("malwareDns", false)) {
+                Store.putB("malwarePrevAuto", Store.getB("dnsAuto", true));
+                Store.putS("malwarePrevDns", Store.getS("dns", "1.1.1.1"));
+                Store.putB("dnsAuto", false); Store.putS("dns", "9.9.9.9");
+            } else {
+                Store.putB("dnsAuto", Store.getB("malwarePrevAuto", true));
+                Store.putS("dns", Store.getS("malwarePrevDns", "1.1.1.1"));
+            }
+            restartVpnForSettings("DNS امنیتی");
+            if (tab == 5) showTab(5);
+        }));
         d.addView(sw("مسدود کردن QUIC (برنامه‌ها به TCP برمی‌گردند؛ پایدارتر و کم‌هزینه‌تر)", "", "blockQuic", true, null));
         d.addView(sw("آپدیت‌ها و دانلودهای سنگین پس‌زمینه (گوگل‌پلی، سیستم‌عامل)", "", "blockUpdates", false, null));
         in.addView(d);
 
         // ---- صرفه‌جویی
         LinearLayout e = section("صرفه‌جویی در حجم و باتری", "هدف: بهترین سرعت با کمترین مصرف");
+        e.addView(sw("بهینه‌سازی باتری (کاهش دفعات بروزرسانی آمار)", "", "batterySaver", true, null));
         e.addView(sw("حالت صرفه‌جویی کامل (آپدیت‌ها بسته + Mux + همه‌ی مسدودسازی‌ها)", "", "dataSaver", false, null));
         e.addView(sw("Mux (چند اتصال روی یک اتصال؛ کم‌کردن بیدار شدن رادیو)", "", "mux", false, null));
         e.addView(choice("قطع خودکار با باتری کم", "lowBat", new String[]{"خاموش", "۱۰٪", "۱۵٪", "۲۰٪"}, new int[]{0, 10, 15, 20}, 0), lp(-1, -2, 0, 6, 0, 0, 0));
         e.addView(choice("سقف حجم هر اتصال", "capMB", new String[]{"بدون سقف", "۵۰۰ MB", "۱ GB", "۲ GB", "۵ GB"}, new int[]{0, 500, 1000, 2000, 5000}, 0), lp(-1, -2, 0, 6, 0, 0, 0));
-        e.addView(tv("نکته‌ی باتری: وقتی صفحه خاموش است برنامه فقط هر ۱۰ ثانیه بیدار می‌شود. برای کمترین مصرف «قطع خودکار بی‌مصرفی» و «تونل فقط برای برنامه‌های انتخابی» (تب برنامه‌ها) را روشن کن.", 11, MUTED, false), lp(-1, -2, 0, 6, 0, 0, 0));
+        e.addView(tv("با روشن بودن بهینه‌سازی، وقتی صفحه روشن است هر ۲ ثانیه و در حالت خاموش هر ۱۵ ثانیه آمار به‌روزرسانی می‌شود؛ هسته‌ی تونل برای حفظ اتصال متوقف نمی‌شود.", 11, MUTED, false), lp(-1, -2, 0, 6, 0, 0, 0));
         in.addView(e);
 
         // ---- اشتراک
@@ -1347,7 +1631,7 @@ public class MainActivity extends Activity {
         LinearLayout g = section("اندروید هشدار می‌دهد؟ (راهنمای نصب)", null);
         g.addView(tv("• پیام «Play Protect این برنامه را قبلاً ندیده / برای بررسی امنیتی بفرست» حکم ویروس نیست؛ یعنی برنامه تازه است و از گوگل‌پلی نصب نشده. «Scan app» یا «ارسال این بار» را بزن تا برود.\n"
                 + "• ابولیکس مجوزهای حساس (پیامک، دسترسی‌پذیری، خواندن اعلان‌ها) ندارد؛ فقط اینترنت، VPN و اعلان.\n"
-                + "• اگر نوشت «برای نسخه‌ی قدیمی اندروید ساخته شده»: این نسخه برای اندروید ۱۵ ساخته شده و این پیام نباید بیاید.\n"
+                + "• حداقل نسخه‌ی این بیلد اندروید ۱۰ است؛ روی اندروید ۹ نصب نمی‌شود.\n"
                 + "• همیشه از یک لینک ثابت دانلود کن و برنامه را همیشه از روی نسخه‌ی قبلی آپدیت کن (پاک و نصب دوباره، امضا و شناخته‌شدن را بی‌اثر نمی‌کند ولی عوض کردن کلید می‌کند).", 12, TXT, false), lp(-1, -2, 0, 6, 0, 0, 0));
         in.addView(g);
 

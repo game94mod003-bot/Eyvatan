@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** تست هر کانفیگ: یک هسته‌ی موقت بالا می‌آورد؛ «پینگ» و «ریل دیلی» را از داخل همان کانفیگ می‌گیرد */
@@ -64,7 +65,15 @@ final class Tester {
                 ERR.put(link, Net.why(t instanceof Exception ? (Exception) t : new Exception(String.valueOf(t))));
                 return new long[]{-1, -1};
             } finally {
-                if (p != null) p.destroy();
+                if (p != null) {
+                    try {
+                        p.destroy();
+                        if (!p.waitFor(350, TimeUnit.MILLISECONDS)) p.destroyForcibly();
+                    } catch (InterruptedException interrupted) {
+                        p.destroyForcibly();
+                        Thread.currentThread().interrupt();
+                    } catch (Throwable ignored) { try { p.destroyForcibly(); } catch (Throwable ignoredAgain) { } }
+                }
                 f.delete();
             }
         }

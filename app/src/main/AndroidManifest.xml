@@ -6,16 +6,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- ابولیکس قابلیت تونل انتخابی و مدیریت اتصال هر برنامه را دارد. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
-    <!-- برای لیست برنامه‌ها (تونل انتخابی) بدون نیاز به QUERY_ALL_PACKAGES -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-    </queries>
+    <!-- QUERY_ALL_PACKAGES برای نمایش برنامه‌های نصب‌شده، از جمله برنامه‌های سیستمی، استفاده می‌شود. -->
 
     <application
         android:name=".App"

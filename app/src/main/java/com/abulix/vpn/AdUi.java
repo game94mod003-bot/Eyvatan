@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** تبلیغ هنگام قطع اتصال؛ دکمه‌ی «رد کردن» بعد از ۳ ثانیه فعال می‌شود و تبلیغ فقط با زدن همین دکمه بسته می‌شود */
 final class AdUi {
     static final String CHANNEL = "Abulixpanel";
-    static final int LAUNCH_MS = 5000, ACTION_MS = 3000;
+    static final int LAUNCH_MS = 3000, ACTION_MS = 3000;
 
     /** {عنوان، متن، هشدار} — برای اضافه کردن تبلیغ جدید فقط یک ردیف اینجا اضافه کن */
     static final String[][] ADS = {

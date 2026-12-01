@@ -209,7 +209,7 @@ public class AbulixVpnService extends VpnService {
 
     private ParcelFileDescriptor buildTun() throws Exception {
         Builder bd = new Builder().setSession("Abulix").setMtu(mtu()).addAddress("26.26.26.1", 30).addRoute("0.0.0.0", 0)
-                .addDnsServer(Store.getS("dns", "1.1.1.1")).addDnsServer("8.8.8.8");
+                .addDnsServer(DnsManager.primary());
         Set<String> ex = AppStats.excluded();                       // مسدود (این اتصال) + مستقیم (دائمی)
         List<String> sel = new ArrayList<>();
         for (String s : Store.getS("apps", "").split("\n")) if (!s.isEmpty()) sel.add(s);
@@ -220,8 +220,9 @@ public class AbulixVpnService extends VpnService {
                 if (ex.contains(s)) continue;
                 try { bd.addAllowedApplication(s); cnt++; } catch (Exception ignored) { }
             }
-            if (cnt == 0) {   // چیزی انتخاب نشده (یا همه مستقیم/مسدودند): هیچ برنامه‌ای تونل نشود
-                try { bd.addAllowedApplication("com.android.shell"); } catch (Exception e1) { try { bd.addAllowedApplication("android"); } catch (Exception ignored) { } }
+            if (cnt == 0) {   // چیزی انتخاب نشده (یا همه مستقیم/مسدودند): فقط خود برنامه مجاز باشد، نه تمام برنامه‌ها
+                try { bd.addAllowedApplication(getPackageName()); }
+                catch (Exception e) { throw new IllegalStateException("فهرست برنامه‌های مجاز خالی است", e); }
             }
         } else {
             try { bd.addDisallowedApplication(getPackageName()); } catch (Exception ignored) { }
@@ -230,8 +231,8 @@ public class AbulixVpnService extends VpnService {
         return bd.establish();
     }
 
-    /** MTU تونل: بزرگ‌تر = بسته‌ی کمتر = سرعت بیشتر (ترافیک وب از داخل تونل به‌صورت جریان می‌رود، پس مشکلی برای مسیر واقعی ندارد) */
-    private static int mtu() { int v = Store.getI("mtu", 4000); return v < 1280 ? 1500 : Math.min(v, 9000); }
+    /** MTU محافظه‌کارانه برای جلوگیری از fragmentation در مسیرهای موبایل و تونل */
+    private static int mtu() { int v = Store.getI("mtu", 1500); return Math.max(1280, Math.min(v, 1500)); }
 
     private void startHev() throws Exception {
         File yml = new File(getFilesDir(), "hev.yml");
@@ -259,6 +260,7 @@ public class AbulixVpnService extends VpnService {
                 for (int i = 0; i < cf.length(); i++) if (cf.getJSONObject(i).optString("link").equals(sl)) { su = cf.getJSONObject(i).optString("sub"); break; }
                 selSubUrl = su;
             } catch (Throwable ignored) { selSubUrl = ""; }
+            if (Store.getB("dnsAuto", true)) DnsManager.choose(this);
             n.addr = Net.resolve(n.host);
             launchCore(n);
             if (stopping) return;
@@ -309,7 +311,7 @@ public class AbulixVpnService extends VpnService {
         }
     }
 
-    /** شمارش مصرف. وقتی صفحه خاموش است هر ۱۰ ثانیه (نه هر ثانیه) بیدار می‌شود تا باتری کمتر خرج شود */
+    /** شمارش مصرف. با صرفه‌جویی، صفحه‌ی خاموش فقط هر ۱۵ ثانیه نمونه‌برداری می‌شود. */
     private void ticker(int myGen) {
         long lu = 0, ld = 0, accU = 0, accD = 0;
         String day = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
@@ -324,7 +326,7 @@ public class AbulixVpnService extends VpnService {
         while (state == 2 && !stopping && gen == myGen) {
             boolean on = true;
             try { on = pm == null || pm.isInteractive(); } catch (Throwable ignored) { }
-            try { Thread.sleep(on ? 1000 : 10000); } catch (InterruptedException e) { break; }
+            try { Thread.sleep(on ? (Store.getB("batterySaver", true) ? 2000 : 1000) : (Store.getB("batterySaver", true) ? 15000 : 10000)); } catch (InterruptedException e) { break; }
             if (state != 2 || stopping || gen != myGen) break;
             long[] st;
             try { st = TProxyService.TProxyGetStats(); } catch (Throwable t) { continue; }

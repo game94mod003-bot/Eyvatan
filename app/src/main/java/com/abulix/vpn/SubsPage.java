@@ -11,8 +11,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.widget.EditText;
-import android.widget.LinearLayout;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
 import android.widget.TextView;
+import android.widget.LinearLayout;
 import com.google.zxing.integration.android.IntentIntegrator;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -138,8 +140,8 @@ final class SubsPage {
     }
 
     static void addMenu(final MainActivity a) {
-        iconMenu(a, "افزودن", new int[]{IconBtn.T_CAMERA, IconBtn.T_IMAGE, IconBtn.T_CLIP, IconBtn.T_PEN, IconBtn.T_BOLT},
-                new String[]{"اسکن QR با دوربین", "QR از گالری", "از کلیپ‌بورد", "افزودن دستی", "گرفتن از MahsaNG"},
+        iconMenu(a, "افزودن", new int[]{IconBtn.T_CAMERA, IconBtn.T_IMAGE, IconBtn.T_CLIP, IconBtn.T_PEN, IconBtn.T_BOLT, IconBtn.T_PLUS},
+                new String[]{"اسکن QR با دوربین", "QR از گالری", "از کلیپ‌بورد", "افزودن دستی", "گرفتن از MahsaNG", "افزودن پروکسی با IP و پورت"},
                 new Runnable[]{
                         () -> new IntentIntegrator(a).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt("QR").setBeepEnabled(false).setOrientationLocked(false).initiateScan(),
                         () -> { Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"); a.startActivityForResult(Intent.createChooser(i, "QR"), REQ_GALLERY); },
@@ -147,7 +149,40 @@ final class SubsPage {
                         () -> manualDialog(a),
                         () -> iconMenu(a, "MahsaNG (" + Mahsa.SOURCE + ")", new int[]{IconBtn.T_BOLT, IconBtn.T_BOLT, IconBtn.T_PLUS},
                                 new String[]{"MCI (همراه اول)", "MTN (ایرانسل)", "هر دو"},
-                                new Runnable[]{() -> a.addMahsa("mci"), () -> a.addMahsa("mtn"), () -> { a.addMahsa("mci"); a.addMahsa("mtn"); }})});
+                                new Runnable[]{() -> a.addMahsa("mci"), () -> a.addMahsa("mtn"), () -> { a.addMahsa("mci"); a.addMahsa("mtn"); }}),
+                        () -> proxyDialog(a)});
+    }
+
+    private static void proxyDialog(final MainActivity a) {
+        LinearLayout box = new LinearLayout(a); box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(a.dp(18), a.dp(12), a.dp(18), a.dp(4));
+        Spinner kind = new Spinner(a);
+        kind.setAdapter(new ArrayAdapter<>(a, android.R.layout.simple_spinner_dropdown_item, new String[]{"SOCKS5", "HTTP"}));
+        EditText host = a.edit("IP یا دامنه سرور"), port = a.edit("پورت (مثلاً 1080)"), user = a.edit("نام کاربری (اختیاری)"), pass = a.edit("رمز عبور (اختیاری)"), name = a.edit("نام دلخواه (اختیاری)");
+        host.setSingleLine(true); port.setSingleLine(true); user.setSingleLine(true); pass.setSingleLine(true); name.setSingleLine(true);
+        port.setInputType(InputType.TYPE_CLASS_NUMBER);
+        pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(kind); box.addView(host); box.addView(port); box.addView(user); box.addView(pass); box.addView(name);
+        new AlertDialog.Builder(a).setTitle("افزودن پروکسی مستقیم")
+                .setMessage("آدرس، پورت و در صورت نیاز نام کاربری و رمز را وارد کن. این بخش پروکسی HTTP و SOCKS5 را پشتیبانی می‌کند.")
+                .setView(box).setPositiveButton("افزودن و انتخاب", (d, w) -> {
+                    String h = host.getText().toString().trim(), ps = port.getText().toString().trim();
+                    int pn; try { pn = Integer.parseInt(ps); } catch (Exception e) { a.toast("پورت معتبر نیست"); return; }
+                    if (h.isEmpty() || h.contains("/") || pn < 1 || pn > 65535 || h.contains("@") || h.contains(" ")) { a.toast("IP/دامنه یا پورت معتبر نیست"); return; }
+                    String u = user.getText().toString(), pw = pass.getText().toString();
+                    String auth = "";
+                    if (!u.isEmpty()) auth = enc(u) + ":" + enc(pw) + "@";
+                    String addr = h.contains(":") && !h.startsWith("[") ? "[" + h + "]" : h;
+                    String scheme = kind.getSelectedItemPosition() == 0 ? "socks5" : "http";
+                    String tag = name.getText().toString().trim();
+                    String link = scheme + "://" + auth + addr + ":" + pn + (tag.isEmpty() ? "" : "#" + enc(tag));
+                    a.addProxyConfig(link);
+                }).setNegativeButton("لغو", null).show();
+    }
+
+    private static String enc(String value) {
+        try { return java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20"); }
+        catch (Exception e) { return value; }
     }
 
     private static void manualDialog(final MainActivity a) {
@@ -391,7 +426,8 @@ final class SubsPage {
             try {
                 final BlockingQueue<Integer> ports = new LinkedBlockingQueue<>();
                 for (int p = 10821; p <= 10826; p++) ports.add(p);
-                ExecutorService ex = Executors.newFixedThreadPool(6);
+                int workers = Store.getB("batterySaver", true) ? 3 : 6;
+                ExecutorService ex = Executors.newFixedThreadPool(workers);
                 for (final String l : links) {
                     ex.execute(() -> {
                         Integer port = null;
@@ -415,7 +451,9 @@ final class SubsPage {
                     });
                 }
                 ex.shutdown();
-                try { ex.awaitTermination(15, TimeUnit.MINUTES); } catch (InterruptedException ignored) { }
+                try {
+                    if (!ex.awaitTermination(15, TimeUnit.MINUTES)) ex.shutdownNow();
+                } catch (InterruptedException ignored) { ex.shutdownNow(); Thread.currentThread().interrupt(); }
             } catch (Throwable t) { Diag.e("test: " + t); }
             MainActivity.lastTestAt = System.currentTimeMillis();
             running = false;
