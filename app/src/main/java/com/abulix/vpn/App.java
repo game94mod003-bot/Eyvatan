@@ -25,25 +25,22 @@ public class App extends Application {
                 e.printStackTrace(new PrintWriter(sw));
                 String info = "ابولیکس | " + Build.MANUFACTURER + " " + Build.MODEL + " | Android " + Build.VERSION.RELEASE
                         + " (API " + Build.VERSION.SDK_INT + ") | ABI " + Arrays.toString(Build.SUPPORTED_ABIS) + " | thread " + t.getName() + "\n\n";
-                try (FileOutputStream o = new FileOutputStream(crashFile(ctx))) { o.write((info + sw).getBytes("UTF-8")); }
-            } catch (Throwable ignored) { }
-            // خطای ترد پس‌زمینه برنامه را نمی‌بندد
-            if (t != android.os.Looper.getMainLooper().getThread()) { AbulixVpnService.log("bg error: " + e); return; }
-            if (old != null) old.uncaughtException(t, e);
-        });
-        // خطای کوچک داخل یک کلیک/تایمر برنامه را نمی‌بندد (خطاهای ساخت صفحه/Activity همچنان گزارش می‌شوند)
-        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-            int swallowed = 0; long t0 = System.currentTimeMillis();
-            while (true) {
-                try { android.os.Looper.loop(); return; }
-                catch (Throwable t) {
-                    String st = android.util.Log.getStackTraceString(t);
-                    boolean lifecycle = st.contains("performCreate") || st.contains("handleLaunchActivity") || st.contains("handleBindApplication")
-                            || st.contains("ActivityThread.performResume") || st.contains("onCreate(") || st.contains("OutOfMemoryError");
-                    if (System.currentTimeMillis() - t0 > 10_000) { swallowed = 0; t0 = System.currentTimeMillis(); }
-                    if (lifecycle || ++swallowed > 8) { if (t instanceof RuntimeException) throw (RuntimeException) t; if (t instanceof Error) throw (Error) t; throw new RuntimeException(t); }
-                    Diag.e("ignored: " + t);
+                File target = crashFile(ctx);
+                File temp = new File(ctx.getFilesDir(), "crash.tmp");
+                try (FileOutputStream o = new FileOutputStream(temp)) {
+                    o.write((info + sw).getBytes("UTF-8"));
+                    o.getFD().sync();
                 }
+                if (!temp.renameTo(target)) {
+                    try (FileOutputStream o = new FileOutputStream(target)) { o.write((info + sw).getBytes("UTF-8")); }
+                    temp.delete();
+                }
+            } catch (Throwable ignored) { }
+            // Never swallow VM/UI exceptions: continue with Android's original crash handler.
+            if (old != null) old.uncaughtException(t, e);
+            else {
+                android.os.Process.killProcess(android.os.Process.myPid());
+                System.exit(10);
             }
         });
     }

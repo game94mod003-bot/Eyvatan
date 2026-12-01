@@ -36,27 +36,33 @@ echo "JNI replaced: $JNI (main=$MAINFN)"
 
 APPMK=()
 if [ -f Application.mk ]; then APPMK=(NDK_APPLICATION_MK="$PWD/Application.mk"); fi
-"$NDK/ndk-build" NDK_PROJECT_PATH="$PWD" APP_BUILD_SCRIPT="$PWD/Android.mk" "${APPMK[@]}" \
-  APP_ABI=arm64-v8a APP_PLATFORM=android-24 \
-  APP_LDFLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true \
-  NDK_LIBS_OUT=/tmp/hev-libs NDK_OUT=/tmp/hev-obj -j"$(nproc)"
 
-BUILT="$(find /tmp/hev-libs -name libhev-socks5-tunnel.so | grep arm64-v8a | head -1)"
-if [ -z "$BUILT" ]; then echo "::error::libhev-socks5-tunnel.so was not built"; exit 1; fi
-mkdir -p "$ROOT/app/src/main/jniLibs/arm64-v8a"
-cp "$BUILT" "$ROOT/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so"
-LIB="$ROOT/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so"
-if ! grep -aq "Java_com_abulix_vpn_TProxyService_TProxyStartService" "$LIB"; then
-  echo "::error::JNI symbols missing in libhev-socks5-tunnel.so"
-  exit 1
-fi
-echo "hev OK"
-
-# بررسی هم‌ترازی ۱۶ کیلوبایتی (اندروید ۱۶+ اگر نباشد هر بار هشدار «سازگار نیست» نشان می‌دهد)
-echo "---- 16KB alignment check ----"
-for f in "$LIB" "$ROOT"/app/src/main/jniLibs/arm64-v8a/*.so; do
-  [ -f "$f" ] || continue
-  A="$(readelf -lW "$f" 2>/dev/null | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')"
-  echo "$(basename "$f"): LOAD align = $A"
-  case " $A " in *" 0x1000 "*) echo "::warning::$(basename "$f") is only 4KB aligned";; esac
+for ABI in arm64-v8a armeabi-v7a; do
+  echo "---- Building hev for $ABI ----"
+  LIBOUT="/tmp/hev-libs-$ABI"; OBJOUT="/tmp/hev-obj-$ABI"
+  rm -rf "$LIBOUT" "$OBJOUT"
+  EXTRA_LDFLAGS=""
+  if [ "$ABI" = "arm64-v8a" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"; fi
+  "$NDK/ndk-build" NDK_PROJECT_PATH="$PWD" APP_BUILD_SCRIPT="$PWD/Android.mk" "${APPMK[@]}" \
+    APP_ABI="$ABI" APP_PLATFORM=android-24 \
+    APP_LDFLAGS="$EXTRA_LDFLAGS" APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true \
+    NDK_LIBS_OUT="$LIBOUT" NDK_OUT="$OBJOUT" -j"$(nproc)"
+  BUILT="$(find "$LIBOUT" -name libhev-socks5-tunnel.so | head -1)"
+  if [ -z "$BUILT" ]; then echo "::error::hev library missing for $ABI"; exit 1; fi
+  DEST="$ROOT/app/src/main/jniLibs/$ABI"; mkdir -p "$DEST"
+  cp "$BUILT" "$DEST/libhev-socks5-tunnel.so"
+  LIB="$DEST/libhev-socks5-tunnel.so"
+  if ! grep -aq "Java_com_abulix_vpn_TProxyService_TProxyStartService" "$LIB"; then
+    echo "::error::JNI symbols missing in $ABI libhev-socks5-tunnel.so"; exit 1
+  fi
+  echo "hev $ABI OK"
+  if [ "$ABI" = "arm64-v8a" ]; then
+    echo "---- 16KB alignment check ----"
+    for f in "$LIB" "$DEST"/*.so; do
+      [ -f "$f" ] || continue
+      A="$(readelf -lW "$f" 2>/dev/null | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')"
+      echo "$(basename "$f"): LOAD align = $A"
+      case " $A " in *" 0x1000 "*) echo "::warning::$(basename "$f") is only 4KB aligned";; esac
+    done
+  fi
 done

@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
 
     // home
     private ConnectButton cb;
-    private TextView tStatus, tNode, tPing, tPingT, tIp, tSpd, tMult;
+    private TextView tStatus, tNode, tPing, tPingT, tIp, tSpd, tMult, tAdCount;
     private long lastMult = 0;
     private volatile long pingMs = -2, pingT = -2;
     private volatile String[] ipi;
@@ -78,8 +78,8 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Store.init(this);
-        try { tf = Typeface.createFromAsset(getAssets(), "Vazirmatn.ttf"); }
-        catch (Exception ignored) { tf = Typeface.create("sans-serif-rounded", Typeface.NORMAL); }
+        tf = Typeface.create("sans-serif-rounded", Typeface.NORMAL);
+        if (tf == null) tf = Typeface.create("sans-serif", Typeface.NORMAL);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
         buildUi();
@@ -236,12 +236,12 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == SubsPage.REQ_CAMERA) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) SubsPage.launchQrCamera(this);
-            else toast("برای اسکن QR باید مجوز دوربین را بدهی.");
+            SubsPage.onQrPermissionResult(this, grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
         }
     }
 
     @Override protected void onActivityResult(int req, int res, Intent d) {
+        SubsPage.onQrActivityResult(req);
         if (req == 1) { if (res == RESULT_OK) startVpn(); else toast("مجوز VPN داده نشد"); return; }
         try {
             if (req == SubsPage.REQ_GALLERY && res == RESULT_OK && d != null && d.getData() != null) {
@@ -335,8 +335,8 @@ public class MainActivity extends Activity {
     /** نمایش پینگ و ریل دیلی با رنگ */
     void styled(TextView t, long ping, long real) {
         SpannableStringBuilder sb = new SpannableStringBuilder();
-        String a1 = ping == -2 ? "پینگ تونل" : ping < 0 ? "پینگ سرور ✕" : "پینگ سرور " + ping;
-        String b1 = real < 0 ? "ریل ✕" : "ریل " + real + "ms";
+        String a1 = ping == -2 ? "TCP ندارد" : ping < 0 ? "TCP سرور ✕" : "TCP سرور " + ping;
+        String b1 = real < 0 ? "HTTP تاخیر ✕" : "HTTP تاخیر " + real + "ms";
         int c1 = ping == -2 ? MUTED : msColor(ping), c2 = msColor(real);
         sb.append(a1); sb.setSpan(new ForegroundColorSpan(c1), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         int st = sb.length() + 1;
@@ -557,12 +557,12 @@ public class MainActivity extends Activity {
         LinearLayout r1 = new LinearLayout(this);
         tPingT = tv("—", 24, Th.a2(), true);
         tPing = tv("—", 24, Th.a1(), true);
-        r1.addView(stat("پینگ سرور", tPingT), lp(0, -2, 1, 0, 0, 0, 0));
-        r1.addView(stat("ریل دیلی", tPing), lp(0, -2, 1, 0, 0, 0, 0));
+        r1.addView(stat("TCP سرور (مستقیم)", tPingT), lp(0, -2, 1, 0, 0, 0, 0));
+        r1.addView(stat("HTTP Delay تونل", tPing), lp(0, -2, 1, 0, 0, 0, 0));
         c1.addView(r1);
         tIp = tv("", 14, TXT, false);
         c1.addView(tIp, lp(-1, -2, 0, 0, 10, 0, 4));
-        c1.addView(tv("برای تست دوباره، روی همین کارت بزن", 11, MUTED, false));
+        c1.addView(tv("TCP handshake برای TCP؛ در کانفیگ UDP این عدد موجود نیست. HTTP Delay زمان پاسخ HTTPS از داخل تونل است.", 10, MUTED, false));
         in.addView(c1);
 
         LinearLayout ab = card();
@@ -583,6 +583,20 @@ public class MainActivity extends Activity {
         abr.addView(sanction, lp(0, -2, 1, 4, 0, 0, 0));
         ab.addView(abr);
         in.addView(ab);
+
+        LinearLayout adsCard = card();
+        LinearLayout adsHead = new LinearLayout(this);
+        adsHead.setGravity(Gravity.CENTER_VERTICAL);
+        IconBtn adsIcon = new IconBtn(this, IconBtn.T_SHIELD, 36);
+        adsIcon.setClickable(false);
+        adsHead.addView(adsIcon, lp(-2, -2, 0, 0, 0, 10, 0));
+        adsHead.addView(tv("بانک فعال مسدودسازی", 13, MUTED, true), lp(0, -2, 1, 0, 0, 0, 0));
+        tAdCount = tv("… دامنه", 22, Th.a1(), true);
+        adsHead.addView(tAdCount);
+        adsCard.addView(adsHead);
+        adsCard.addView(tv("تبلیغات، ردیاب‌ها، دامنه‌های ماینر و تهدیدهای شناخته‌شده؛ شامل فهرست‌های ایرانی .ir نیز هست.", 10, MUTED, false));
+        adsCard.addView(tv("این عدد تعداد دامنه‌های فیلترشده در بانک است، نه شمارندهٔ درخواست‌های شبکه‌ای مسدودشده.", 9, MUTED, false));
+        in.addView(adsCard);
 
         LinearLayout c2 = card();
         c2.addView(tv("سرعت لحظه‌ای", 14, MUTED, false));
@@ -673,53 +687,47 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
     }
 
-    /** اتصال هوشمند: قبل از وصل شدن، سریع‌ترین کانفیگ همان اشتراک را پیدا می‌کند (نتیجه‌ی تست ۲۰ دقیقه معتبر است) */
+    /** اتصال هوشمند بدون مکث: فقط از نتیجه‌ی تازه‌ی تست قبلی استفاده می‌کند؛ هیچ اسکن سنگینی قبل از اتصال اجرا نمی‌شود. */
     private void smartThenConnect(final Runnable go) {
-        if (!Store.getB("smart", false)) { go.run(); return; }   // فقط اگر کاربر خودش روشن کرده باشد؛ هیچ‌وقت کانفیگ انتخابی را بدون اجازه عوض نمی‌کنیم
-        final String sel = Store.getS("sel", "");
-        final List<String> cands = new ArrayList<>();
+        if (!Store.getB("smart", false)) { go.run(); return; }
+        final long age = System.currentTimeMillis() - lastTestAt;
+        if (age < 0 || age > 20L * 60_000L) { go.run(); return; }
+
+        final String selected = Store.getS("sel", "");
+        final List<String> candidates = new ArrayList<>();
         try {
-            JSONArray cf = Store.getA("cfgs");
-            String selSub = "";
-            for (int i = 0; i < cf.length(); i++) if (cf.getJSONObject(i).optString("link").equals(sel)) selSub = cf.getJSONObject(i).optString("sub");
-            for (int i = 0; i < cf.length(); i++) {
-                JSONObject o = cf.getJSONObject(i);
-                if (selSub.isEmpty() || o.optString("sub").equals(selSub)) cands.add(o.optString("link"));
-            }
-        } catch (Exception ignored) { }
-        if (cands.size() < 2) { go.run(); return; }
-        smartBusy = true;
-        toast("در حال پیدا کردن سریع‌ترین کانفیگ…");
-        new Thread(() -> {
-            try {
-                if (System.currentTimeMillis() - lastTestAt > 20 * 60_000L) {
-                    List<String> pool = new ArrayList<>(cands);
-                    Collections.shuffle(pool);
-                    if (pool.size() > 8) pool = new ArrayList<>(pool.subList(0, 8));
-                    if (!pool.contains(sel) && cands.contains(sel)) pool.set(0, sel);
-                    final java.util.concurrent.BlockingQueue<Integer> ports = new java.util.concurrent.LinkedBlockingQueue<>();
-                    for (int q = 10821; q <= 10824; q++) ports.add(q);
-                    ExecutorService ex = Executors.newFixedThreadPool(4);
-                    for (final String l : pool) ex.execute(() -> {
-                        Integer port = null;
-                        try {
-                            port = ports.take();
-                            long[] m = Tester.measure(MainActivity.this, l, port);
-                            synchronized (tcp) { pg.put(l, m[0]); tcp.put(l, m[1]); }
-                        } catch (Throwable ignored) {
-                        } finally { if (port != null) ports.offer(port); }
-                    });
-                    ex.shutdown();
-                    try { ex.awaitTermination(2, TimeUnit.MINUTES); } catch (InterruptedException ignored) { }
-                    lastTestAt = System.currentTimeMillis();
+            JSONArray configs = Store.getA("cfgs");
+            String selectedSubscription = "";
+            for (int i = 0; i < configs.length(); i++) {
+                JSONObject item = configs.optJSONObject(i);
+                if (item != null && item.optString("link").equals(selected)) {
+                    selectedSubscription = item.optString("sub");
+                    break;
                 }
-                String best = null; long bv = Long.MAX_VALUE;
-                synchronized (tcp) { for (String l : cands) { Long r = tcp.get(l); if (r != null && r >= 0 && r < bv) { bv = r; best = l; } } }
-                if (best != null) Store.putS("sel", best);
-            } catch (Throwable ignored) { }
-            smartBusy = false;
-            runOnUiThread(go);
-        }, "abulix-smart").start();
+            }
+            for (int i = 0; i < configs.length(); i++) {
+                JSONObject item = configs.optJSONObject(i);
+                if (item == null) continue;
+                if (selectedSubscription.isEmpty() || item.optString("sub").equals(selectedSubscription))
+                    candidates.add(item.optString("link"));
+            }
+        } catch (Throwable error) { Diag.e("smart cached selection: " + error); }
+
+        if (candidates.size() > 1) {
+            String fastest = null;
+            long lowestDelay = Long.MAX_VALUE;
+            synchronized (tcp) {
+                for (String link : candidates) {
+                    Long measured = tcp.get(link); // tcp map stores HTTP response delay through the tunnel
+                    if (measured != null && measured >= 0 && measured < lowestDelay) {
+                        lowestDelay = measured;
+                        fastest = link;
+                    }
+                }
+            }
+            if (fastest != null && !fastest.equals(selected)) Store.putS("sel", fastest);
+        }
+        go.run();
     }
 
     private void runTests() {
@@ -728,12 +736,10 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 Cfg.Node node = Cfg.parse(Store.getS("sel", ""));
-                // Ping = raw TCP handshake to the node. UDP-only protocols use a tunneled probe.
-                pingT = node == null ? -1 : node.udp()
-                        ? Net.tunnelPing(Net.socks(), 2600)
-                        : Net.tcpPing(node.host, node.port);
+                // Direct server TCP handshake is not defined for UDP-only transports.
+                pingT = node == null ? -1 : node.udp() ? -2 : Net.tcpPing(node.host, node.port);
                 // Real delay = HTTP response time measured through the live SOCKS tunnel.
-                pingMs = Net.best(Net.socks(), 3200);
+                pingMs = Net.best(Net.socks(), 1100);
                 ipi = Net.ipInfo();
             } catch (Throwable t) { Diag.e("home network test: " + t); }
             finally { testing = false; }
@@ -748,6 +754,11 @@ public class MainActivity extends Activity {
     // ===================== tick =====================
     private void tick() {
         int st = AbulixVpnService.state;
+        if (tAdCount != null) {
+            int count = AdBlockLists.size();
+            String text = String.format(Locale.US, "%,d دامنه", count);
+            if (!text.contentEquals(tAdCount.getText())) tAdCount.setText(text);
+        }
         if (st == 3 && lastState != 3 && !AbulixVpnService.err.isEmpty()) { Diag.e("connect failed: " + AbulixVpnService.err); Diag.showError(this, AbulixVpnService.err); }
         if (st == 2 && lastState != 2) { runTests(); if (cb != null) cb.burst(); }
         if (st != 2 && lastState == 2) { pingMs = -2; pingT = -2; ipi = null; testing = false; }
@@ -772,7 +783,7 @@ public class MainActivity extends Activity {
             if (st == 2 && p >= 0) showMs(tPing, p);
             else { lastNum.remove(tPing); tPing.setText(st != 2 ? "—" : p == -1 ? "ناموفق" : "…"); tPing.setTextColor(Th.a1()); }
             if (st == 2 && q >= 0) showMs(tPingT, q);
-            else { lastNum.remove(tPingT); tPingT.setText(st != 2 ? "—" : q == -1 ? "ناموفق" : "…"); tPingT.setTextColor(Th.a2()); }
+            else { lastNum.remove(tPingT); tPingT.setText(st != 2 ? "—" : q == -2 ? "ندارد" : q == -1 ? "ناموفق" : "…"); tPingT.setTextColor(Th.a2()); }
             String[] ip = ipi;
             String ipt = st != 2 ? "IP خروجی: —" : ip != null ? "IP خروجی: " + ip[0] + "   " + Net.flag(ip[2]) + " " + ip[1]
                     : testing ? "IP خروجی: در حال دریافت…" : "IP خروجی: ناموفق";

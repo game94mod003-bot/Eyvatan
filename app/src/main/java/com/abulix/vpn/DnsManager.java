@@ -89,9 +89,18 @@ final class DnsManager {
     };
 
     private static final long CACHE_MS = 4L * 60L * 60L * 1000L;
+    private static final java.util.concurrent.ExecutorService SCAN_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "abulix-dns-scan"); t.setDaemon(true); return t;
+    });
+    private static final java.util.concurrent.atomic.AtomicBoolean SCAN_RUNNING = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static volatile String activeDns;
     private DnsManager() { }
 
+    static void clearActive() { activeDns = null; }
+
     static String primary() {
+        String active = activeDns;
+        if (isValidIpv4(active)) return active;
         // Iranian compatibility DNS takes precedence when its dedicated mode is enabled.
         if (Store.getB("sanctionDns", false)) {
             String iran = Store.getS("sanctionDnsLast", "178.22.122.100");
@@ -108,83 +117,94 @@ final class DnsManager {
     }
 
     static String choose(VpnService vpn) {
-        if (Store.getB("sanctionDns", false)) return chooseSanction(vpn);
-        if (Store.getB("malwareDns", false)) return "9.9.9.9";
-        if (!Store.getB("dnsAuto", true)) return primary();
+        if (Store.getB("sanctionDns", false)) return scheduleSanctionScan(vpn);
+        if (Store.getB("malwareDns", false)) { activeDns = "9.9.9.9"; return activeDns; }
+        if (!Store.getB("dnsAuto", true)) { activeDns = primaryManual(); return activeDns; }
         long now = System.currentTimeMillis();
         String cached = Store.getS("dnsAutoLast", "");
-        String networkKey = networkKey(vpn);
-        boolean sameNetwork = networkKey.equals(Store.getS("dnsAutoNetwork", ""));
-        if (sameNetwork && isValidIpv4(cached) && now - Store.getL("dnsAutoAt", 0) < CACHE_MS) return cached;
-
-        // محدودکردن هم‌زمانی، فشار CPU/رادیوی گوشی را هنگام اتصال کم می‌کند.
-        ExecutorService pool = Executors.newFixedThreadPool(12);
-        List<Callable<Result>> jobs = new ArrayList<>();
-        for (Server s : SERVERS) jobs.add(() -> probe(vpn, s.ip));
-        Result best = null;
-        try {
-            List<Future<Result>> results = pool.invokeAll(jobs, 2600, TimeUnit.MILLISECONDS);
-            for (Future<Result> f : results) {
-                if (f.isCancelled()) continue;
-                try {
-                    Result r = f.get();
-                    if (r != null && (best == null || r.ms < best.ms)) best = r;
-                } catch (Throwable ignored) { }
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } finally {
-            pool.shutdownNow();
-        }
-        if (best != null) {
-            Store.putS("dnsAutoLast", best.ip);
-            Store.putS("dnsAutoNetwork", networkKey);
-            Store.putI("dnsAutoMs", best.ms);
-            Store.putL("dnsAutoAt", now);
-            AbulixVpnService.log("DNS auto: " + best.ip + " · " + best.ms + " ms");
-            return best.ip;
-        }
-        String fallback = sameNetwork && isValidIpv4(cached) ? cached : "1.1.1.1";
-        // primary() هم باید همین fallback را ببیند؛ اما زمان را صفر می‌گذاریم تا اتصال بعدی دوباره اسکن کند.
-        Store.putS("dnsAutoLast", fallback);
-        Store.putS("dnsAutoNetwork", networkKey);
-        Store.putI("dnsAutoMs", -1);
-        Store.putL("dnsAutoAt", 0L);
-        AbulixVpnService.log("DNS probe: no response; fallback=" + fallback);
-        return fallback;
+        String key = networkKey(vpn);
+        boolean same = key.equals(Store.getS("dnsAutoNetwork", ""));
+        boolean fresh = same && isValidIpv4(cached) && now - Store.getL("dnsAutoAt", 0L) < CACHE_MS;
+        String immediate = fresh ? cached : (same && isValidIpv4(cached) ? cached : "1.1.1.1");
+        activeDns = immediate;
+        if (!fresh) scheduleAutoScan(vpn, key);
+        return immediate;
     }
 
-    private static String chooseSanction(VpnService vpn) {
-        long now = System.currentTimeMillis();
+    private static String primaryManual() {
+        String manual = Store.getS("dns", "1.1.1.1");
+        return isValidIpv4(manual) ? manual : "1.1.1.1";
+    }
+
+    private static void scheduleAutoScan(VpnService vpn, String networkKey) {
+        if (!SCAN_RUNNING.compareAndSet(false, true)) return;
+        SCAN_EXECUTOR.execute(() -> {
+            ExecutorService pool = Executors.newFixedThreadPool(10);
+            try {
+                List<Callable<Result>> jobs = new ArrayList<>();
+                for (Server server : SERVERS) jobs.add(() -> probe(vpn, server.ip));
+                Result best = null;
+                List<Future<Result>> results = pool.invokeAll(jobs, 2300, TimeUnit.MILLISECONDS);
+                for (Future<Result> future : results) {
+                    if (future.isCancelled()) continue;
+                    try { Result result = future.get(); if (result != null && (best == null || result.ms < best.ms)) best = result; }
+                    catch (Throwable ignored) { }
+                }
+                if (best != null) {
+                    Store.putS("dnsAutoLast", best.ip);
+                    Store.putS("dnsAutoNetwork", networkKey);
+                    Store.putI("dnsAutoMs", best.ms);
+                    Store.putL("dnsAutoAt", System.currentTimeMillis());
+                    AbulixVpnService.log("DNS auto scan: " + best.ip + " · " + best.ms + " ms (for next connection)");
+                } else {
+                    Store.putI("dnsAutoMs", -1);
+                    AbulixVpnService.log("DNS auto scan: no resolver responded; kept immediate fallback");
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable error) {
+                AbulixVpnService.log("DNS auto scan failed: " + error.getClass().getSimpleName());
+            } finally {
+                pool.shutdownNow();
+                SCAN_RUNNING.set(false);
+            }
+        });
+    }
+
+    private static String scheduleSanctionScan(VpnService vpn) {
         String key = networkKey(vpn);
+        long now = System.currentTimeMillis();
         String cached = Store.getS("sanctionDnsLast", "");
         boolean same = key.equals(Store.getS("sanctionDnsNetwork", ""));
-        if (same && isValidIpv4(cached) && now - Store.getL("sanctionDnsAt", 0L) < CACHE_MS) return cached;
-        ExecutorService pool = Executors.newFixedThreadPool(SANCTION_SERVERS.length);
-        List<Callable<Result>> jobs = new ArrayList<>();
-        for (Server server : SANCTION_SERVERS) jobs.add(() -> probe(vpn, server.ip));
-        Result best = null;
-        try {
-            List<Future<Result>> results = pool.invokeAll(jobs, 1800, TimeUnit.MILLISECONDS);
-            for (Future<Result> future : results) {
-                if (future.isCancelled()) continue;
+        boolean fresh = same && isValidIpv4(cached) && now - Store.getL("sanctionDnsAt", 0L) < CACHE_MS;
+        String immediate = fresh ? cached : (same && isValidIpv4(cached) ? cached : "178.22.122.100");
+        activeDns = immediate;
+        if (!fresh && SCAN_RUNNING.compareAndSet(false, true)) {
+            SCAN_EXECUTOR.execute(() -> {
+                ExecutorService pool = Executors.newFixedThreadPool(SANCTION_SERVERS.length);
                 try {
-                    Result result = future.get();
-                    if (result != null && (best == null || result.ms < best.ms)) best = result;
-                } catch (Throwable ignored) { }
-            }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-        } finally {
-            pool.shutdownNow();
+                    List<Callable<Result>> jobs = new ArrayList<>();
+                    for (Server server : SANCTION_SERVERS) jobs.add(() -> probe(vpn, server.ip));
+                    Result best = null;
+                    List<Future<Result>> results = pool.invokeAll(jobs, 1800, TimeUnit.MILLISECONDS);
+                    for (Future<Result> future : results) {
+                        if (future.isCancelled()) continue;
+                        try { Result result = future.get(); if (result != null && (best == null || result.ms < best.ms)) best = result; }
+                        catch (Throwable ignored) { }
+                    }
+                    if (best != null) {
+                        Store.putS("sanctionDnsLast", best.ip);
+                        Store.putS("sanctionDnsNetwork", key);
+                        Store.putI("sanctionDnsMs", best.ms);
+                        Store.putL("sanctionDnsAt", System.currentTimeMillis());
+                        AbulixVpnService.log("Iranian DNS scan: " + best.ip + " · " + best.ms + " ms (for next connection)");
+                    } else Store.putI("sanctionDnsMs", -1);
+                } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+                catch (Throwable error) { AbulixVpnService.log("Iranian DNS scan failed: " + error.getClass().getSimpleName()); }
+                finally { pool.shutdownNow(); SCAN_RUNNING.set(false); }
+            });
         }
-        String selected = best == null ? (same && isValidIpv4(cached) ? cached : "178.22.122.100") : best.ip;
-        Store.putS("sanctionDnsLast", selected);
-        Store.putS("sanctionDnsNetwork", key);
-        Store.putI("sanctionDnsMs", best == null ? -1 : best.ms);
-        Store.putL("sanctionDnsAt", best == null ? 0L : now);
-        AbulixVpnService.log("DNS mode: Iranian compatibility resolver " + selected + (best == null ? " (fallback)" : " · " + best.ms + " ms"));
-        return selected;
+        return immediate;
     }
 
     private static String networkKey(VpnService vpn) {

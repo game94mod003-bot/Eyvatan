@@ -14,7 +14,7 @@ android {
         targetSdk 35
         versionCode runNumber
         versionName "1.0.${runNumber}"
-        ndk { abiFilters 'arm64-v8a' }
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
         // برای «بررسی نسخه‌ی جدید» از Releases همین مخزن (در CI خودکار پر می‌شود)
         buildConfigField 'String', 'REPO', "\"${System.getenv('GITHUB_REPOSITORY') ?: ''}\""
     }

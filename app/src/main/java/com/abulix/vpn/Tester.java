@@ -53,14 +53,11 @@ final class Tester {
                     try { p.exitValue(); break; } catch (IllegalThreadStateException ignored) { }
                 }
                 if (!up) { ERR.put(link, "هسته بالا نیامد (" + b.core + ")"); continue; }   // یک بار با هسته‌ی دیگر
-                // Ping = TCP handshake to the node itself. For UDP-only protocols the
-                // SOCKS-through-tunnel probe is used because a TCP connect has no meaning.
-                long ping = n.udp()
-                        ? Net.tunnelPing(Net.socks(port), 2600)
-                        : Net.tcpPing(n.a(), n.port);
+                // A TCP handshake cannot measure a UDP-only node. Mark the metric N/A instead of fabricating a substitute.
+                long ping = n.udp() ? -2 : Net.tcpPing(n.a(), n.port);
                 // Real delay = first HTTP response through the actual proxy tunnel.
                 // Keep the measurements independent; one may succeed while the other fails.
-                long real = Net.best(Net.socks(port), 2800);
+                long real = Net.best(Net.socks(port), 1600);
                 if (real < 0) ERR.put(link, "اینترنت از این کانفیگ رد نمی‌شود");
                 return new long[]{ping, real};
             } catch (Throwable t) {

@@ -637,11 +637,31 @@ final class Cfg {
                 .put("servers", arr(dnsServer))
                 .put("final", "dns-main");
 
+        JSONObject route = new JSONObject().put("rules", rules).put("final", "proxy");
+        JSONArray localRuleSets = new JSONArray();
+        JSONArray localRuleTags = new JSONArray();
+        File ruleDir = assetDir;
+        if (!test && Store.getB("directIr", true) && ruleDir != null) {
+            for (String tag : new String[]{"geosite-ir", "geoip-ir"}) {
+                File ruleFile = new File(ruleDir, tag + ".srs");
+                if (ruleFile.isFile() && ruleFile.length() > 100) {
+                    localRuleSets.put(new JSONObject().put("type", "local").put("tag", tag)
+                            .put("format", "binary").put("path", ruleFile.getAbsolutePath()));
+                    localRuleTags.put(tag);
+                }
+            }
+            // Only reference rule-set tags that were actually copied into the app's files directory.
+            if (localRuleSets.length() > 0) {
+                rules.put(new JSONObject().put("rule_set", localRuleTags)
+                        .put("action", "route").put("outbound", "direct"));
+                route.put("rule_set", localRuleSets);
+            }
+        }
         return new JSONObject()
                 .put("log", new JSONObject().put("level", "error"))
                 .put("dns", dns)
                 .put("inbounds", arr(new JSONObject().put("type", "socks").put("tag", "in").put("listen", "127.0.0.1").put("listen_port", port)))
                 .put("outbounds", arr(o, new JSONObject().put("type", "direct").put("tag", "direct")))
-                .put("route", new JSONObject().put("rules", rules).put("final", "proxy"));
+                .put("route", route);
     }
 }

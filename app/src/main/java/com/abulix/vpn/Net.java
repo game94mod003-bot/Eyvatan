@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /** شبکه: دریافت اشتراک با چند روش جایگزین، پینگ واقعی، TCP-ping، تست سرعت، IP خروجی */
 final class Net {
@@ -275,16 +276,19 @@ final class Net {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(url).openConnection(px);
-            int timeout = Math.max(900, Math.min(to, 1800));
+            int timeout = Math.max(650, Math.min(to, 1200));
             c.setConnectTimeout(timeout);
             c.setReadTimeout(timeout);
             c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent", UAS[0]);
             c.setRequestProperty("Accept", "*/*");
+            c.setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0");
+            c.setRequestProperty("Pragma", "no-cache");
+            c.setRequestProperty("Connection", "close");
             c.setUseCaches(false);
-            long t = SystemClock.elapsedRealtime();
+            long started = SystemClock.elapsedRealtimeNanos();
             int code = c.getResponseCode();
-            long elapsed = SystemClock.elapsedRealtime() - t;
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(SystemClock.elapsedRealtimeNanos() - started);
             return code >= 200 && code < 500 ? Math.max(1, elapsed) : -1;
         } catch (Exception e) {
             return -1;
@@ -295,61 +299,28 @@ final class Net {
 
     static long delay(String url, boolean proxy, int to) { return delay(url, proxy ? socks() : Proxy.NO_PROXY, to); }
 
-    /** «ریل‌دیلی»: زمان پاسخ HTTP(S) از داخل تونل؛ دو نمونه از نخستین مقصد پاسخ‌گو. */
+    /** HTTP response delay through the active tunnel; reports the mean of two uncached HTTPS response samples. */
     static long best(Proxy px, int to) {
-        String selected = null;
-        long first = -1;
         for (String endpoint : TEST_URLS) {
-            first = delay(endpoint, px, to);
-            if (first >= 0) { selected = endpoint; break; }
-        }
-        if (selected == null) return -1;
-        long second = delay(selected, px, to);
-        if (second < 0) return first;
-        return Math.max(1, (first + second) / 2L);
-    }
-
-    static long ping() { return best(socks(), 6000); }
-
-    /**
-     * RTT تونل برای پروتکل‌های UDP-only: دو نمونه‌ی کوتاه از شروع اتصال SOCKS تا پاسخ HTTP.
-     * این معیار جایگزین پینگ TCP مستقیم است؛ ICMP واقعی از API عمومی VPN قابل‌اندازه‌گیری نیست.
-     */
-    static long tunnelPing(Proxy px, int to) {
-        int timeout = Math.max(900, Math.min(to, 1800));
-        long[] samples = new long[2];
-        int count = 0;
-        for (int i = 0; i < samples.length; i++) {
-            Socket socket = null;
-            try {
-                socket = new Socket(px);
-                socket.setSoTimeout(timeout);
-                long started = SystemClock.elapsedRealtime();
-                socket.connect(InetSocketAddress.createUnresolved("cp.cloudflare.com", 80), timeout);
-                socket.getOutputStream().write(("GET /generate_204 HTTP/1.1\r\n"
-                        + "Host: cp.cloudflare.com\r\n"
-                        + "Connection: close\r\n"
-                        + "User-Agent: Abulix-RTT/1.0\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
-                socket.getOutputStream().flush();
-                int firstByte = socket.getInputStream().read();
-                long elapsed = SystemClock.elapsedRealtime() - started;
-                if (firstByte >= 0) samples[count++] = Math.max(1, elapsed);
-            } catch (Exception ignored) {
-                // Continue with the remaining sample; one transient timeout must not erase good samples.
-            } finally {
-                if (socket != null) try { socket.close(); } catch (Exception ignored) { }
+            long[] samples = new long[2];
+            int count = 0;
+            for (int i = 0; i < 2; i++) {
+                long value = delay(endpoint, px, Math.min(to, 1200));
+                if (value >= 0) samples[count++] = value;
+            }
+            if (count > 0) {
+                java.util.Arrays.sort(samples, 0, count);
+                return count == 2 ? (samples[0] + samples[1]) / 2 : samples[count / 2];
             }
         }
-        if (count == 0) return -1;
-        java.util.Arrays.sort(samples, 0, count);
-        return samples[count / 2];
+        return -1;
     }
 
-    private static final Map<String, String> DNS_CACHE = new ConcurrentHashMap<>();
+    static long ping() { return best(socks(), 1600); }
 
     /**
-     * Server RTT: TCP handshake directly to the selected node, outside the tunnel.
-     * This is intentionally distinct from the HTTP real-delay measured through SOCKS.
+     * Direct TCP connect handshake time (outside VPN), averaged across two short attempts.
+     * A value such as 33 ms can be fully valid; this is not ICMP or application end-to-end latency.
      */
     static long tcpPing(String host, int port) {
         if (host == null || host.trim().isEmpty() || port < 1 || port > 65535) return -1;
@@ -363,20 +334,19 @@ final class Net {
                 }
             }
             if (bogus(ip)) return -1;
-            long sum = 0;
-            int valid = 0;
+            long[] samples = new long[2];
+            int count = 0;
             for (int i = 0; i < 2; i++) {
                 try (Socket socket = new Socket()) {
-                    long started = SystemClock.elapsedRealtime();
-                    socket.connect(new InetSocketAddress(ip, port), 1300);
-                    long sample = Math.max(1, SystemClock.elapsedRealtime() - started);
-                    sum += sample;
-                    valid++;
-                } catch (Exception ignored) {
-                    // A second short sample can still succeed after a transient network loss.
-                }
+                    socket.setTcpNoDelay(true);
+                    long started = SystemClock.elapsedRealtimeNanos();
+                    socket.connect(new InetSocketAddress(ip, port), 900);
+                    samples[count++] = Math.max(1, TimeUnit.NANOSECONDS.toMillis(SystemClock.elapsedRealtimeNanos() - started));
+                } catch (Exception ignored) { }
             }
-            return valid == 0 ? -1 : Math.max(1, sum / valid);
+            if (count == 0) return -1;
+            java.util.Arrays.sort(samples, 0, count);
+            return count == 2 ? (samples[0] + samples[1]) / 2 : samples[count / 2];
         } catch (Exception e) { return -1; }
     }
 

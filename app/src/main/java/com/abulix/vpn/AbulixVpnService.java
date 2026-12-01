@@ -88,13 +88,15 @@ public class AbulixVpnService extends VpnService {
         }
         if (state == 1 || state == 2) return START_NOT_STICKY;
         foreground("در حال اتصال…");
+        stopping = false;
+        final int ticket = ++gen;
         state = 1; err = "";
-        new Thread(this::startAll, "abulix-start").start();
+        new Thread(() -> startAll(ticket), "abulix-start").start();
         return START_NOT_STICKY;
     }
 
     static volatile String selSubUrl = "";   // اشتراکِ کانفیگ فعلی (برای شمارش مصرف محلی هر اشتراک)
-    static volatile long notifPing = -2;   // پینگ هر ۳۰ دقیقه یک‌بار بروز می‌شود
+    static volatile long notifPing = -2;   // HTTP response delay داخل تونل؛ هر ۳۰ دقیقه یک‌بار
 
     static String fmtB(long v) {
         if (v < 1024) return v + " B";
@@ -132,13 +134,13 @@ public class AbulixVpnService extends VpnService {
         }
     }
 
-    /** اعلان زنده: نام کانفیگ + سرعت لحظه‌ای + پینگ (فقط وقتی صفحه روشن است بروز می‌شود تا باتری نسوزد) */
+    /** اعلان زنده: نام کانفیگ + سرعت لحظه‌ای + تاخیر HTTP (فقط وقتی صفحه روشن است بروز می‌شود تا باتری نسوزد) */
     private void updateNotif() {
         try {
             Cfg.Node n = Cfg.parse(Store.getS("sel", ""));
             String name = n == null ? "" : n.name;
             String speed = "↓ " + fmtB(dnSp) + "/s   ↑ " + fmtB(upSp) + "/s";
-            String ping = notifPing >= 0 ? "   •   پینگ " + notifPing + " ms" : "";
+            String ping = notifPing >= 0 ? "   •   HTTP Delay " + notifPing + " ms" : "";
             Notification nt = buildNotif("● " + name, name + "\n" + speed + ping);
             ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(7, nt);
         } catch (Throwable ignored) { }
@@ -165,7 +167,7 @@ public class AbulixVpnService extends VpnService {
     private void copyAssets() {
         try {
             long upd = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
-            for (String name : new String[]{"geoip.dat", "geosite.dat"}) {
+            for (String name : new String[]{"geoip.dat", "geosite.dat", "geoip-ir.srs", "geosite-ir.srs"}) {
                 try {
                     File out = new File(getFilesDir(), name);
                     if (out.exists() && out.lastModified() >= upd && out.length() > 0) continue;
@@ -180,7 +182,7 @@ public class AbulixVpnService extends VpnService {
     }
 
     /** هسته را اجرا می‌کند؛ اگر بالا نیامد: یک بار بدون فایل geo، بعد با هسته‌ی دیگر (ترکیبی) */
-    private Cfg.Built launchCore(Cfg.Node n) throws Exception {
+    private Cfg.Built launchCore(Cfg.Node n, int ticket) throws Exception {
         String dir = getApplicationInfo().nativeLibraryDir;
         boolean alt = false, geoRetried = false;
         while (true) {
@@ -198,8 +200,12 @@ public class AbulixVpnService extends VpnService {
             pb.environment().put("XRAY_LOCATION_ASSET", getFilesDir().getPath());
             pb.environment().put("GOGC", Store.getI("speedMode", 1) >= 2 ? "400" : "200");   // کمتر زباله‌روبی = CPU کمتر و سرعت بیشتر
             pb.redirectErrorStream(true);
-            proc = pb.start();
-            final Process p = proc;
+            final Process p;
+            synchronized (lock) {
+                if (!startCurrent(ticket)) return b;
+                p = pb.start();
+                proc = p;
+            }
             new Thread(() -> {
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                     String l; while ((l = r.readLine()) != null) log(l);
@@ -207,15 +213,15 @@ public class AbulixVpnService extends VpnService {
             }, "abulix-core-log").start();
 
             boolean up = false; String fail = null;
-            for (int i = 0; i < 50 && !stopping; i++) {
-                Thread.sleep(150);
+            for (int i = 0; i < 45 && !stopping; i++) {
+                Thread.sleep(100);
                 if (portOpen()) { up = true; break; }
                 try { p.exitValue(); fail = "هسته بسته شد: " + lastLog(); break; } catch (IllegalThreadStateException ignored) { }
             }
-            if (stopping || up) return b;
+            if (!startCurrent(ticket) || up) return b;
             if (fail == null) fail = "هسته راه نیفتاد: " + lastLog();
             try { p.destroy(); } catch (Exception ignored) { }
-            proc = null;
+            synchronized (lock) { if (proc == p) proc = null; }
             if (!geoRetried && geoUsed && b.core.equals("xray")) {
                 Cfg.noGeo = true; geoRetried = true;
                 log("خطا با فایل geo؛ تلاش دوباره بدون آن");
@@ -268,14 +274,19 @@ public class AbulixVpnService extends VpnService {
         hevOn = true;
     }
 
-    private void startAll() {
+    private boolean startCurrent(int ticket) { return !stopping && ticket == gen; }
+
+    private void startAll(final int myGen) {
         try {
-            stopping = false;
-            final int myGen = ++gen;
+            if (!startCurrent(myGen)) return;
             Cfg.assetDir = getFilesDir();
             Cfg.noGeo = false;
             AppStats.blocked.clear();
+            // Wait only for the bundled/local blocklist snapshot, never for remote updates.
+            // This keeps Application startup smooth while giving the first connection its filters.
+            AdBlockLists.awaitReady(700L);
             copyAssets();
+            if (!startCurrent(myGen)) return;
             Cfg.Node n = Cfg.parse(Store.getS("sel", ""));
             if (n == null) throw new Exception("کانفیگ معتبری انتخاب نشده");
             synchronized (LOG) { LOG.clear(); }
@@ -285,14 +296,24 @@ public class AbulixVpnService extends VpnService {
                 for (int i = 0; i < cf.length(); i++) if (cf.getJSONObject(i).optString("link").equals(sl)) { su = cf.getJSONObject(i).optString("sub"); break; }
                 selSubUrl = su;
             } catch (Throwable ignored) { selSubUrl = ""; }
-            if (Store.getB("dnsAuto", true) || Store.getB("sanctionDns", false)) DnsManager.choose(this);
+            // DNS scans run asynchronously; connection start never waits for dozens of resolvers.
+            if (Store.getB("dnsAuto", true) || Store.getB("sanctionDns", false) || Store.getB("malwareDns", false)) DnsManager.choose(this);
+            else DnsManager.choose(this); // freezes the manual resolver for this connection
+            if (!startCurrent(myGen)) return;
             n.addr = Net.resolve(n.host);
-            launchCore(n);
-            if (stopping) return;
+            if (!startCurrent(myGen)) return;
+            launchCore(n, myGen);
+            if (!startCurrent(myGen)) return;
 
-            tun = buildTun();
-            if (tun == null) throw new Exception("مجوز VPN داده نشد");
-            startHev();
+            ParcelFileDescriptor newTun = buildTun();
+            if (!startCurrent(myGen)) { if (newTun != null) try { newTun.close(); } catch (Exception ignored) { } return; }
+            if (newTun == null) throw new Exception("مجوز VPN داده نشد");
+            synchronized (lock) {
+                if (!startCurrent(myGen)) { try { newTun.close(); } catch (Exception ignored) { } return; }
+                tun = newTun;
+                startHev();
+            }
+            if (!startCurrent(myGen)) return;
 
             sUp = 0; sDn = 0; upSp = 0; dnSp = 0; notifPing = -2;
             java.util.Arrays.fill(hUp, 0); java.util.Arrays.fill(hDn, 0);
@@ -306,6 +327,7 @@ public class AbulixVpnService extends VpnService {
             }
             ticker(myGen);
         } catch (Throwable e) {
+            if (!startCurrent(myGen)) { log("start cancelled"); return; }
             String m = e.getMessage() == null ? e.toString() : e.getMessage();
             if (e instanceof UnsatisfiedLinkError) m = "کتابخانه‌ی tun2socks لود نشد: " + m;
             stopAll(true);
@@ -423,6 +445,7 @@ public class AbulixVpnService extends VpnService {
     private void stopAll(boolean fromError) {
         synchronized (lock) {
             stopping = true;
+            gen++; // invalidate any in-flight start/reload worker before closing resources
             if (hevOn) { try { TProxyService.TProxyStopService(); } catch (Throwable ignored) { } hevOn = false; }
             if (tun != null) { try { tun.close(); } catch (Exception ignored) { } tun = null; }
             if (proc != null) { proc.destroy(); proc = null; }
@@ -430,6 +453,7 @@ public class AbulixVpnService extends VpnService {
             AppStats.blocked.clear();   // «مسدود» فقط تا پایان همین اتصال است
             try { ShareProxy.stop(); } catch (Throwable ignored) { }
             AppStats.reset();
+            DnsManager.clearActive();
             if (!fromError) state = 0;
         }
     }

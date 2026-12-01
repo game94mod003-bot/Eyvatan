@@ -37,6 +37,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** تب اشتراک‌ها: هر اشتراک یک بخش جداست (مثل NPV Tunnel)؛ لمس = باز/بسته شدن کانفیگ‌های همان اشتراک */
 final class SubsPage {
@@ -47,6 +48,7 @@ final class SubsPage {
     private static final Set<String> OPEN = new HashSet<>();
     private static final Map<String, LinearLayout> CONT = new HashMap<>();
     private static volatile boolean running;
+    private static final AtomicBoolean QR_IN_PROGRESS = new AtomicBoolean(false);
     private static View progBox;
     private static TextView progTxt;
     private static QuotaBar progBar;
@@ -158,24 +160,47 @@ final class SubsPage {
     }
 
     static void scanQr(MainActivity a) {
+        if (a == null || a.isFinishing() || (Build.VERSION.SDK_INT >= 17 && a.isDestroyed())) return;
+        if (!QR_IN_PROGRESS.compareAndSet(false, true)) return;
         if (Build.VERSION.SDK_INT >= 23 && a.checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            a.requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA);
+            try { a.requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA); }
+            catch (Throwable t) { QR_IN_PROGRESS.set(false); Diag.e("QR permission request: " + t); }
             return;
         }
         launchQrCamera(a);
     }
 
+    static void onQrPermissionResult(MainActivity a, boolean granted) {
+        if (!granted) { QR_IN_PROGRESS.set(false); a.toast("برای اسکن QR باید مجوز دوربین را بدهی."); return; }
+        // Let Android finish the permission-result/lifecycle transaction before ZXing starts CaptureActivity.
+        if (a == null || a.isFinishing() || (Build.VERSION.SDK_INT >= 17 && a.isDestroyed())) {
+            QR_IN_PROGRESS.set(false); return;
+        }
+        a.getWindow().getDecorView().postDelayed(() -> launchQrCamera(a), 320L);
+    }
+
+    static void onQrActivityResult(int requestCode) {
+        if (requestCode == 0x0000c0de) QR_IN_PROGRESS.set(false);
+    }
+
     static void launchQrCamera(MainActivity a) {
+        if (a == null || a.isFinishing() || (Build.VERSION.SDK_INT >= 17 && a.isDestroyed())) {
+            QR_IN_PROGRESS.set(false); return;
+        }
+        if (Build.VERSION.SDK_INT >= 23 && a.checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            QR_IN_PROGRESS.set(false); return;
+        }
         try {
-            new IntentIntegrator(a)
+            IntentIntegrator integrator = new IntentIntegrator(a)
                     .setCaptureActivity(com.journeyapps.barcodescanner.CaptureActivity.class)
                     .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
                     .setPrompt("دوربین را روی QR کانفیگ نگه دار")
                     .setBeepEnabled(false)
                     .setBarcodeImageEnabled(false)
-                    .setOrientationLocked(false)
-                    .initiateScan();
+                    .setOrientationLocked(false);
+            integrator.initiateScan();
         } catch (Throwable t) {
+            QR_IN_PROGRESS.set(false);
             Diag.e("QR camera launch: " + t);
             a.toast("باز کردن دوربین ممکن نشد؛ مجوز دوربین یا در دسترس بودن سخت‌افزار دوربین را بررسی کن.");
         }
@@ -234,13 +259,18 @@ final class SubsPage {
         LinearLayout in = new LinearLayout(a);
         final JSONArray subs = Store.getA("subs");
 
-        // سربرگ: سه‌نقطه سمت راست (RTL: اولین فرزند = راست)
+        // نوار سربرگ با دکمه‌ی واضح و درشت افزودن در سمت راست (RTL).
         LinearLayout hd = new LinearLayout(a);
         hd.setGravity(Gravity.CENTER_VERTICAL);
-        IconBtn more = new IconBtn(a, IconBtn.T_MORE);
-        more.setOnClickListener(v -> addMenu(a));
-        a.press(more);
-        hd.addView(more, a.lp(-2, -2, 0, 0, 0, 10, 0));
+        TextView add = a.tv("＋  افزودن", 14, 0xFF06111B, true);
+        add.setGravity(Gravity.CENTER);
+        add.setPadding(a.dp(16), a.dp(11), a.dp(16), a.dp(11));
+        add.setMinHeight(a.dp(44));
+        add.setBackground(a.shape(Th.a1(), 0, 15));
+        add.setElevation(a.dp(3));
+        add.setOnClickListener(v -> addMenu(a));
+        a.press(add);
+        hd.addView(add, a.lp(-2, -2, 0, 0, 0, 12, 0));
         int total = allLinks().size();
         hd.addView(a.tv("اشتراک‌ها", 19, Th.a1(), true), a.lp(0, -2, 1, 0, 0, 0, 0));
         hd.addView(a.tv(String.valueOf(total), 15, MainActivity.MUTED, true));

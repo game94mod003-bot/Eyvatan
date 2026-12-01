@@ -47,9 +47,12 @@ jobs:
 
       - name: Verify native libs before build
         run: |
-          ls -la app/src/main/jniLibs/arm64-v8a
-          for f in libxray.so libhev-socks5-tunnel.so; do
-            test -f "app/src/main/jniLibs/arm64-v8a/$f" || { echo "::error::$f is missing"; exit 1; }
+          ls -la app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
+          for f in libxray.so libsingbox.so libhev-socks5-tunnel.so; do
+            test -f "app/src/main/jniLibs/arm64-v8a/$f" || { echo "::error::arm64 $f is missing"; exit 1; }
+          done
+          for f in libsingbox.so libhev-socks5-tunnel.so; do
+            test -f "app/src/main/jniLibs/armeabi-v7a/$f" || { echo "::error::armv7 $f is missing"; exit 1; }
           done
 
       - name: Build signed release APK
@@ -66,17 +69,23 @@ jobs:
         run: |
           mkdir -p dist
           APK=$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -1 || true)
-          if [ -z "$APK" ]; then APK=$(ls app/build/outputs/apk/debug/*.apk | head -1); fi
-          cp "$APK" dist/Abulix.apk
-          unzip -l dist/Abulix.apk | grep "lib/arm64-v8a" || true
-          unzip -l dist/Abulix.apk | grep -q "lib/arm64-v8a/libxray.so" || { echo "::error::libxray.so is not inside the APK"; exit 1; }
+          if [ -n "$APK" ]; then
+            cp "$APK" dist/Abulix.apk
+          else
+            APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+            cp "$APK" dist/Abulix-debug.apk
+          fi
+          unzip -l "$APK" | grep -E "lib/(arm64-v8a|armeabi-v7a)/" || true
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libxray.so" || { echo "::error::arm64 Xray missing from APK"; exit 1; }
+          unzip -l "$APK" | grep -q "lib/armeabi-v7a/libsingbox.so" || { echo "::error::armv7 sing-box missing from APK"; exit 1; }
+          unzip -l "$APK" | grep -q "lib/armeabi-v7a/libhev-socks5-tunnel.so" || { echo "::error::armv7 HEV missing from APK"; exit 1; }
           ls -la dist
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Abulix-apk
-          path: dist/Abulix.apk
+          path: dist/*.apk
 
       - name: Publish release
         if: github.event_name != 'pull_request' && env.PRIVATE_SIGNING_KEY == 'true'
