@@ -33,3 +33,6 @@
 - Smart selection uses only fresh cached test results; it no longer spawns an eight-core/ two-minute scan before the user can connect.
 - Home/notification labels distinguish direct TCP handshake from HTTPS response delay through the active tunnel.
 - QR guard declaration duplication from the previous source snapshot was removed; Java source parsing and manifest/workflow syntax checks pass.
+
+## Build hotfix 4.1
+- Declared the shared DNS cache as a `ConcurrentHashMap` through the `Map` interface. DNS lookups used by TCP latency probes can now compile and safely share cached values between worker threads.

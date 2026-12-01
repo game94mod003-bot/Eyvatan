@@ -37,6 +37,9 @@ final class Net {
     // مهم: آدرس تست باید HTTPS باشد (اندروید HTTP ساده را روی بعضی مسیرها می‌بندد) و سبک باشد
     static final String[] TEST_URLS = {"https://cp.cloudflare.com/generate_204", "https://www.gstatic.com/generate_204"};
 
+    /** Thread-safe DNS cache shared by ping/latency workers. */
+    private static final Map<String, String> DNS_CACHE = new ConcurrentHashMap<>();
+
     static final class Res { String body, method; String info = "", title = ""; }
     static final class Redirect extends Exception { final String url; Redirect(String u) { super("redirect"); url = u; } }
 
